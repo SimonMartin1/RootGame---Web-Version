@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "paths": {
+      "@root/testkit": ["../testkit/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*", "test/**/*"]
+}

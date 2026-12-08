@@ -1,0 +1,21 @@
+{
+  "name": "root-game-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @root/web dev",
+    "dev:server": "pnpm --filter @root/server dev",
+    "build:web": "pnpm --filter @root/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "slice-sprites": "powershell -ExecutionPolicy Bypass -File scripts/slice-sprites.ps1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "fast-check": "^3.23.1",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
