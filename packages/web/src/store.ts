@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  CardId,
   ClearingId,
   CreateGameConfig,
   DecisionInput,
@@ -36,6 +37,35 @@ import { WebSocketTransport } from './webSocketTransport.js';
 export type UiLayoutMode = 'NORMAL' | 'COMPACT' | 'FOCUS';
 
 const LAYOUT_STORAGE_KEY = 'root_ui_layout_mode';
+const BEGINNER_ASSISTANT_STORAGE_KEY = 'root_beginner_assistant_enabled';
+
+function loadBeginnerAssistantEnabled(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(BEGINNER_ASSISTANT_STORAGE_KEY) !== 'false';
+  } catch { return true; }
+}
+const ONLINE_GAME_STORAGE_KEY = 'root_active_online_game';
+
+function saveOnlineGame(code: string, asSpectator: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(ONLINE_GAME_STORAGE_KEY, JSON.stringify({ code, asSpectator }));
+  } catch { /* ignore storage errors */ }
+}
+
+function loadOnlineGame(): { code: string; asSpectator: boolean } | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(ONLINE_GAME_STORAGE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as { code?: unknown; asSpectator?: unknown };
+    return typeof saved.code === 'string' && saved.code.length > 0
+      ? { code: saved.code, asSpectator: saved.asSpectator === true }
+      : null;
+  } catch { return null; }
+}
+
+function clearSavedOnlineGame(): void {
+  try { globalThis.localStorage?.removeItem(ONLINE_GAME_STORAGE_KEY); } catch { /* ignore */ }
+}
 
 function loadInitialLayoutMode(): UiLayoutMode {
   try {
@@ -69,6 +99,16 @@ export interface StartGameUiConfig {
   players: CreateGameConfig['players'];
   privacyCurtainEnabled: boolean;
   turnTimerSeconds: number | null;
+}
+
+export interface RevealedHandOverlayState {
+  id: string;
+  ownerId: PlayerId;
+  ownerFaction: FactionId;
+  viewerTargetId: PlayerId;
+  viewerFaction: FactionId;
+  cardIds: CardId[];
+  source: 'CODEBREAKERS' | 'OUTRAGE';
 }
 
 export type LobbyStatePayload = Extract<ServerMessage, { type: 'LOBBY_STATE' }>;
@@ -114,20 +154,25 @@ interface GameUiStore {
   inspectedFaction: FactionId | null;
   factionBoardModal: FactionId | null;
   showDiscardModal: boolean;
+  beginnerAssistantEnabled: boolean;
 
   // Collapsible Layout Modes & Clearing Highlight
   layoutMode: UiLayoutMode;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
   handPinnedOpen: boolean;
+  matStateOverride: 'expanded' | 'peek' | null;
   highlightedClearingId: ClearingId | null;
   hoveredLocationId: LocationId | null;
+  hoveredSetupOptionId: string | null;
   setLayoutMode: (mode: UiLayoutMode) => void;
   toggleLeftPanel: () => void;
   toggleRightPanel: () => void;
   toggleHandPinned: () => void;
+  toggleMatState: (currentEffective: 'expanded' | 'peek') => void;
   flashClearingHighlight: (clearingId: ClearingId) => void;
   setHoveredLocationId: (locationId: LocationId | null) => void;
+  setHoveredSetupOptionId: (optionId: string | null) => void;
 
   // Unified Card Selection
   selectedCardIds: string[];
@@ -144,11 +189,14 @@ interface GameUiStore {
   activeBeat: PlaybackBeat | null;
   floatingDeltas: FloatingDelta[];
   battleOverlay: BattleOverlayState | null;
+  revealedHandOverlay: RevealedHandOverlayState | null;
   lastActionFocus: LastActionFocus | null;
   lastBotStepped: boolean;
   setAnimationSpeed: (speed: AnimationSpeed) => void;
+  advanceBeat: () => void;
   skipPlayback: () => void;
   dismissBattleOverlay: () => void;
+  dismissRevealedHandOverlay: () => void;
 
   initAuth: () => Promise<void>;
   authenticateFriend: (username: string, recoveryCode?: string) => Promise<void>;
@@ -163,6 +211,7 @@ interface GameUiStore {
   openFactionBoardModal: (faction: FactionId) => void;
   closeFactionBoardModal: () => void;
   setShowDiscardModal: (open: boolean) => void;
+  setBeginnerAssistantEnabled: (enabled: boolean) => void;
 
   startHotSeatGame: (cfg: StartGameUiConfig) => void;
   submitDecision: (input: DecisionInput) => void;
@@ -266,10 +315,13 @@ function attachMessageHandler(
         activeBeat: null,
         floatingDeltas: [],
         battleOverlay: null,
+        revealedHandOverlay: null,
         lastActionFocus: null,
         lastBotStepped: false,
         inspectedFaction: null,
+        matStateOverride: null,
         hoveredLocationId: null,
+        hoveredSetupOptionId: null,
       });
     } else if (msg.type === 'ACTION_APPLIED') {
       const prevView = get().view;
@@ -295,6 +347,10 @@ function attachMessageHandler(
         msg.events,
         get().battleOverlay,
         omitCinematic,
+        {
+          deciderId: prevDecider,
+          reason: prevView?.pendingDecision?.reason ?? null,
+        },
       );
 
       if (battleCloseTimerId !== null) {
@@ -303,7 +359,7 @@ function attachMessageHandler(
       }
 
       if (nextBattle && nextBattle.finished) {
-        const closeDelay = speed === 'SKIP' ? 0 : speed === '2x' ? 1050 : 2100;
+        const closeDelay = speed === 'SKIP' ? 0 : speed === '2x' ? 1300 : 2600;
         if (closeDelay > 0) {
           battleCloseTimerId = setTimeout(() => {
             battleCloseTimerId = null;
@@ -311,6 +367,30 @@ function attachMessageHandler(
           }, closeDelay);
         }
       }
+
+      const revealedEvents = msg.events.filter(
+        (e): e is Extract<RedactedEvent, { type: 'HAND_REVEALED' }> =>
+          e.type === 'HAND_REVEALED' &&
+          e.cardIds !== undefined &&
+          (!get().lastBotStepped || e.viewerTargetId === msg.view.viewerId),
+      );
+      const latestReveal =
+        revealedEvents.length > 0 ? revealedEvents[revealedEvents.length - 1]! : null;
+      const nextRevealedHand: RevealedHandOverlayState | null = latestReveal
+        ? {
+            id: `reveal-${latestReveal.seq}-${latestReveal.ownerId}`,
+            ownerId: latestReveal.ownerId,
+            ownerFaction: msg.view.players[latestReveal.ownerId]?.faction ?? 'MARQUISE',
+            viewerTargetId: latestReveal.viewerTargetId,
+            viewerFaction: msg.view.players[latestReveal.viewerTargetId]?.faction ?? 'MARQUISE',
+            cardIds: [...latestReveal.cardIds!],
+            source: msg.events.some(
+              (e) => e.type === 'CARDS_DRAWN' && e.destination === 'SUPPORTERS',
+            )
+              ? 'OUTRAGE'
+              : 'CODEBREAKERS',
+          }
+        : null;
 
       set((state) => ({
         view: msg.view,
@@ -327,14 +407,22 @@ function attachMessageHandler(
         curtainRevealedForPlayerId: activeChanged ? null : state.curtainRevealedForPlayerId,
         selectedCardIds: [],
         hoveredLocationId: null,
+        hoveredSetupOptionId: null,
         inspectedFaction: deciderChanged ? null : state.inspectedFaction,
+        matStateOverride: deciderChanged ? null : state.matStateOverride,
         lastBotStepped: false,
         battleOverlay: speed === 'SKIP' && nextBattle?.finished ? null : nextBattle,
+        revealedHandOverlay:
+          nextRevealedHand ?? (deciderChanged ? null : state.revealedHandOverlay),
         lastActionFocus: lastActionFocus ?? state.lastActionFocus,
         playbackQueue: speed === 'SKIP' ? [] : [...state.playbackQueue, ...beats],
         activeBeat: speed === 'SKIP' ? null : state.activeBeat,
         floatingDeltas: speed === 'SKIP' ? [] : state.floatingDeltas,
       }));
+
+      if (nextRevealedHand) {
+        audioManager.playSfx('cardFlip');
+      }
 
       if (speed !== 'SKIP' && beats.length > 0 && playbackTimerId === null && !get().activeBeat) {
         advancePlayback(set, get);
@@ -357,10 +445,13 @@ function attachMessageHandler(
         activeBeat: null,
         floatingDeltas: [],
         battleOverlay: null,
+        revealedHandOverlay: null,
         lastActionFocus: null,
         lastBotStepped: false,
         inspectedFaction: null,
+        matStateOverride: null,
         hoveredLocationId: null,
+        hoveredSetupOptionId: null,
       }));
     } else if (msg.type === 'TIMER_EXPIRED') {
       set({
@@ -429,13 +520,16 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
   inspectedFaction: null,
   factionBoardModal: null,
   showDiscardModal: false,
+  beginnerAssistantEnabled: loadBeginnerAssistantEnabled(),
 
   layoutMode: initialLayoutMode,
   leftCollapsed: initialLayoutMode !== 'NORMAL',
   rightCollapsed: initialLayoutMode !== 'NORMAL',
   handPinnedOpen: false,
+  matStateOverride: null,
   highlightedClearingId: null,
   hoveredLocationId: null,
+  hoveredSetupOptionId: null,
   setLayoutMode(layoutMode) {
     saveLayoutMode(layoutMode);
     set({
@@ -453,6 +547,9 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
   toggleHandPinned() {
     set((s) => ({ handPinnedOpen: !s.handPinnedOpen }));
   },
+  toggleMatState(currentEffective) {
+    set({ matStateOverride: currentEffective === 'expanded' ? 'peek' : 'expanded' });
+  },
   flashClearingHighlight(clearingId) {
     if (clearingHighlightTimerId !== null) {
       clearTimeout(clearingHighlightTimerId);
@@ -465,6 +562,9 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
   },
   setHoveredLocationId(locationId) {
     set({ hoveredLocationId: locationId });
+  },
+  setHoveredSetupOptionId(optionId) {
+    set({ hoveredSetupOptionId: optionId });
   },
 
   selectedCardIds: [],
@@ -498,6 +598,7 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
   activeBeat: null,
   floatingDeltas: [],
   battleOverlay: null,
+  revealedHandOverlay: null,
   lastActionFocus: null,
   lastBotStepped: false,
   setAnimationSpeed(speed) {
@@ -515,6 +616,13 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
       return;
     }
     set({ animationSpeed: speed });
+  },
+  advanceBeat() {
+    if (playbackTimerId !== null) {
+      clearTimeout(playbackTimerId);
+      playbackTimerId = null;
+    }
+    advancePlayback(set, get);
   },
   skipPlayback() {
     if (playbackTimerId !== null) {
@@ -534,10 +642,21 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
     }
     set({ battleOverlay: null });
   },
+  dismissRevealedHandOverlay() {
+    set({ revealedHandOverlay: null });
+  },
 
   async initAuth() {
     const user = await getMe();
     if (user) set({ onlineUser: user });
+    const savedGame = loadOnlineGame();
+    if (user && savedGame) {
+      try {
+        await get().joinAndConnectOnlineGame(savedGame.code, savedGame.asSpectator);
+      } catch {
+        clearSavedOnlineGame();
+      }
+    }
   },
 
   async authenticateFriend(username, recoveryCode) {
@@ -574,6 +693,7 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
       turnTimerSeconds: req.turnTimer?.enabled ? req.turnTimer.secondsPerTurn : null,
       errorBanner: null,
     });
+    saveOnlineGame(created.code, false);
   },
 
   async joinAndConnectOnlineGame(code, asSpectator = false) {
@@ -598,6 +718,7 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
       onlineIsHost: joined.isHost,
       errorBanner: null,
     });
+    saveOnlineGame(joined.code, joined.role === 'SPECTATOR');
   },
 
   selectOnlineFaction(faction) {
@@ -653,6 +774,13 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
     set({ showDiscardModal: open });
   },
 
+  setBeginnerAssistantEnabled(enabled) {
+    try {
+      globalThis.localStorage?.setItem(BEGINNER_ASSISTANT_STORAGE_KEY, String(enabled));
+    } catch { /* ignore storage errors */ }
+    set({ beginnerAssistantEnabled: enabled });
+  },
+
   startHotSeatGame(cfg) {
     get().resetToLobby();
     const transport = new LocalHotSeatTransport(
@@ -683,7 +811,14 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
   submitDecision(input) {
     const { transport, seq } = get();
     if (!transport) return;
-    set({ lastActionFocus: null, selectedCardIds: [], lastBotStepped: false });
+    set({
+      lastActionFocus: null,
+      selectedCardIds: [],
+      hoveredLocationId: null,
+      hoveredSetupOptionId: null,
+      revealedHandOverlay: null,
+      lastBotStepped: false,
+    });
     transport.submitDecision(seq, input);
   },
 
@@ -738,6 +873,7 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
   },
 
   resetToLobby() {
+    clearSavedOnlineGame();
     clearPlaybackTimers();
     get().unsubscribe?.();
     get().wsTransport?.dispose();
@@ -764,13 +900,16 @@ export const useGameStore = create<GameUiStore>((set, get) => ({
       inspectedFaction: null,
       factionBoardModal: null,
       showDiscardModal: false,
+      matStateOverride: null,
       selectedCardIds: [],
       highlightedClearingId: null,
       hoveredLocationId: null,
+      hoveredSetupOptionId: null,
       playbackQueue: [],
       activeBeat: null,
       floatingDeltas: [],
       battleOverlay: null,
+      revealedHandOverlay: null,
       lastActionFocus: null,
       lastBotStepped: false,
     });

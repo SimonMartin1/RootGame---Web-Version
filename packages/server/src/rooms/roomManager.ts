@@ -469,6 +469,30 @@ export class RoomManager {
       return;
     }
 
+    if (msg.type === 'LEAVE_GAME') {
+      const room = this.rooms.get(gameId);
+      if (!room) return;
+      const playerRec = conn.playerId
+        ? game.players.find((p) => p.playerId === conn.playerId)
+        : undefined;
+      const notice: ServerMessage = {
+        type: 'CHAT_MESSAGE',
+        id: `leave-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        senderName: conn.username ?? 'Jugador',
+        faction: playerRec?.faction ?? null,
+        role: conn.role,
+        text: 'abandonó la partida.',
+        ts: Date.now(),
+      };
+      for (const c of room.connections) {
+        if (c.authenticated && c.socket !== socket) this.send(c.socket, notice);
+      }
+      room.connections.delete(conn);
+      socket.close(1000, 'Player left game');
+      await this.broadcastPresence(gameId);
+      return;
+    }
+
     if (conn.role === 'SPECTATOR' || !conn.playerId) {
       const reqId = 'requestId' in msg ? msg.requestId : 'lobby';
       this.reject(

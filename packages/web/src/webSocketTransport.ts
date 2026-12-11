@@ -117,6 +117,10 @@ export class WebSocketTransport implements GameTransport {
     this.sendRaw({ type: 'SEND_CHAT', text: trimmed });
   }
 
+  leaveGame(): void {
+    this.sendRaw({ type: 'LEAVE_GAME' });
+  }
+
   dispose(): void {
     this.closedManually = true;
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);

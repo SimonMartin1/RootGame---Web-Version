@@ -2,15 +2,18 @@ import {
   type CardId,
   type ClearingId,
   type DecisionReason,
+  type EyrieLeaderId,
   type FactionId,
   type LocationId,
   type PlayerId,
   type PlayerView,
   type RedactedEvent,
+  type VagabondCharacterId,
 } from '@root/engine';
 import {
   BUILDING_ES,
   cardNameEs,
+  CHARACTER_ES,
   clearingNum,
   DECREE_COL_ES,
   FACTION_ES,
@@ -60,6 +63,8 @@ export type PlaybackBeat =
       id: string;
       tier: 'T1';
       faction: FactionId;
+      leaderId?: EyrieLeaderId;
+      characterId?: VagabondCharacterId;
       title: string;
       subtitle: string;
       durationMs: number;
@@ -113,6 +118,23 @@ export function isBattleDecisionReason(reason: DecisionReason | undefined): bool
   return reason !== undefined && BATTLE_REASONS.has(reason);
 }
 
+export function hasBlockingBeat(
+  activeBeat: PlaybackBeat | null,
+  playbackQueue: PlaybackBeat[],
+): boolean {
+  if (activeBeat && (activeBeat.tier === 'T1' || activeBeat.tier === 'T2')) {
+    return true;
+  }
+  return playbackQueue.some((b) => b.tier === 'T1' || b.tier === 'T2');
+}
+
+const LEADER_VIZIERS_ES: Record<EyrieLeaderId, string> = {
+  BUILDER: 'Visires Leales: Reclutar · Mover',
+  CHARISMATIC: 'Visires Leales: Reclutar · Combatir',
+  COMMANDER: 'Visires Leales: Mover · Combatir',
+  DESPOT: 'Visires Leales: Mover · Construir',
+};
+
 let beatCounter = 0;
 function nextBeatId(prefix: string): string {
   beatCounter += 1;
@@ -124,6 +146,10 @@ export function extractPlaybackUpdates(
   newEvents: RedactedEvent[],
   prevBattle: BattleOverlayState | null,
   omitCinematic: boolean,
+  prevContext?: {
+    deciderId: PlayerId | null;
+    reason: DecisionReason | null;
+  },
 ): {
   beats: PlaybackBeat[];
   nextBattle: BattleOverlayState | null;
@@ -144,27 +170,77 @@ export function extractPlaybackUpdates(
   const hasInlineVpDelta = newEvents.some(
     (e) => e.type === 'WA_SYMPATHY_SPREAD' || e.type === 'WA_ORGANIZED' || e.type === 'RUIN_EXPLORED',
   );
-
-  // 1. T1 Cinematic turn announcement (derived strictly from TURN_STARTED event)
-  if (!omitCinematic) {
-    const turnEv = newEvents.find((e) => e.type === 'TURN_STARTED');
-    if (turnEv && turnEv.type === 'TURN_STARTED') {
-      const p = view.players[turnEv.playerId];
-      if (p) {
-        const fMeta = FACTION_ES[p.faction];
-        beats.push({
-          id: nextBeatId('t1-turn'),
-          tier: 'T1',
-          faction: p.faction,
-          title: `Turno de ${fMeta.name}`,
-          subtitle: `Ronda ${turnEv.roundNumber} · ${PHASE_ES[view.turn.phase]}`,
-          durationMs: 1300,
-        });
-      }
+  const interruptSpotlightCardIds = new Set<CardId>();
+  for (const e of newEvents) {
+    if (e.type === 'FIELD_HOSPITALS_USED' || e.type === 'BATTLE_MITIGATION_USED') {
+      interruptSpotlightCardIds.add(e.cardId);
     }
   }
 
-  for (const ev of newEvents) {
+  const flushDeltas = () => {
+    for (const vp of pendingNonBattleVps) {
+      const vpPlayer = view.players[vp.playerId];
+      const targetClearing: ClearingId | null =
+        lastActionFocus?.clearingId ??
+        (vpPlayer?.faction === 'VAGABOND' && view.board.vagabondLocation?.startsWith('C')
+          ? (view.board.vagabondLocation as ClearingId)
+          : null);
+      if (targetClearing) {
+        deltas.push({
+          id: nextBeatId('dvp'),
+          clearingId: targetClearing,
+          label: `${vp.amount > 0 ? `+${vp.amount}` : vp.amount} PV`,
+          color: '#b45309',
+          isVp: true,
+          staggerIndex: deltas.length,
+        });
+      }
+    }
+    pendingNonBattleVps.length = 0;
+
+    if (deltas.length > 0) {
+      const capped = deltas.slice(0, 14).map((d, idx) => ({ ...d, staggerIndex: idx }));
+      beats.push({
+        id: nextBeatId('t4-deltas'),
+        tier: 'T4',
+        deltas: capped,
+        durationMs: 1050,
+      });
+      deltas.length = 0;
+    }
+  };
+
+  for (let i = 0; i < newEvents.length; i += 1) {
+    const ev = newEvents[i]!;
+
+    // T1: Chronological Turn Announcement (after prior setup/leader/action beats, before post-turn beats)
+    if (ev.type === 'TURN_STARTED') {
+      if (!omitCinematic) {
+        flushDeltas();
+        const p = view.players[ev.playerId];
+        if (p) {
+          let turnPhase: 'BIRDSONG' | 'DAYLIGHT' | 'EVENING' = 'BIRDSONG';
+          for (let j = i + 1; j < newEvents.length; j += 1) {
+            const nextEv = newEvents[j]!;
+            if (nextEv.type === 'TURN_STARTED') break;
+            if (nextEv.type === 'PHASE_CHANGED' && nextEv.playerId === ev.playerId) {
+              turnPhase = nextEv.phase;
+              break;
+            }
+          }
+          const fMeta = FACTION_ES[p.faction];
+          beats.push({
+            id: nextBeatId('t1-turn'),
+            tier: 'T1',
+            faction: p.faction,
+            title: `Turno de ${fMeta.name}`,
+            subtitle: `Ronda ${ev.roundNumber} · ${PHASE_ES[turnPhase]}`,
+            durationMs: 1700,
+          });
+        }
+      }
+      continue;
+    }
     // T3: Local Board Movement
     if (ev.type === 'PIECES_MOVED') {
       beats.push({
@@ -175,7 +251,7 @@ export function extractPlaybackUpdates(
         from: ev.from,
         to: ev.to,
         count: ev.count,
-        durationMs: 560,
+        durationMs: 720,
       });
       if (ev.to.startsWith('C')) {
         lastActionFocus = {
@@ -249,7 +325,7 @@ export function extractPlaybackUpdates(
         tag: '¡EMBOSCADA!',
         isInterrupt: true,
         subtitle: `${FACTION_ES[f].name} tendió una Emboscada`,
-        durationMs: 1650,
+        durationMs: 2150,
       });
       continue;
     }
@@ -297,8 +373,13 @@ export function extractPlaybackUpdates(
         tag: 'ARMEROS',
         isInterrupt: true,
         subtitle: `${FACTION_ES[f].name} usó ${cardNameEs(ev.cardId)}`,
-        durationMs: 1600,
+        durationMs: 2050,
       });
+      continue;
+    }
+
+    if (ev.type === 'SETUP_STEP_COMPLETED') {
+      flushDeltas();
       continue;
     }
 
@@ -308,9 +389,10 @@ export function extractPlaybackUpdates(
         id: nextBeatId('t1-leader'),
         tier: 'T1',
         faction: 'EYRIE',
+        leaderId: ev.leaderId,
         title: `Nuevo Líder: ${LEADER_ES[ev.leaderId]}`,
-        subtitle: 'Nido de Águilas proclamó a su nuevo líder',
-        durationMs: 1450,
+        subtitle: LEADER_VIZIERS_ES[ev.leaderId],
+        durationMs: 1850,
       });
       continue;
     }
@@ -322,7 +404,7 @@ export function extractPlaybackUpdates(
         faction: 'EYRIE',
         title: '¡Crisis del Nido!',
         subtitle: `Purgó ${pluralEs(ev.purgedCardIds.length, 'carta', 'cartas')} del Decreto (-${ev.vpLost} PV)`,
-        durationMs: 1500,
+        durationMs: 1950,
       });
       continue;
     }
@@ -335,7 +417,7 @@ export function extractPlaybackUpdates(
           faction: 'ALLIANCE',
           title: `¡Revuelta en Claro ${clearingNum(ev.clearingId)}!`,
           subtitle: `Base ${SUIT_ES[ev.baseSuit].label} levantada (+${pluralEs(ev.warriorsPlaced, 'guerrero', 'guerreros')})`,
-          durationMs: 1500,
+          durationMs: 1950,
         });
       }
       lastActionFocus = {
@@ -353,7 +435,7 @@ export function extractPlaybackUpdates(
         faction: 'VAGABOND',
         title: '¡Misión Completada!',
         subtitle: `${questNameEs(ev.questId)} (${ev.reward === 'VP' ? 'PV extra' : '+2 cartas'})`,
-        durationMs: 1450,
+        durationMs: 1850,
       });
       continue;
     }
@@ -366,7 +448,7 @@ export function extractPlaybackUpdates(
         faction: 'VAGABOND',
         title: '¡Coalición Formada!',
         subtitle: `El Vagabundo se alió con ${partner ? FACTION_ES[partner.faction].name : 'un jugador'}`,
-        durationMs: 1500,
+        durationMs: 1950,
       });
       continue;
     }
@@ -380,7 +462,7 @@ export function extractPlaybackUpdates(
           faction: f,
           title: `¡Dominación (${SUIT_ES[ev.suit].label})!`,
           subtitle: `${FACTION_ES[f].name} activó una condición alternativa de victoria`,
-          durationMs: 1500,
+          durationMs: 1950,
         });
       }
       beats.push({
@@ -390,7 +472,7 @@ export function extractPlaybackUpdates(
         cardId: ev.cardId,
         tag: 'DOMINACIÓN',
         subtitle: `${FACTION_ES[f].name} activó ${cardNameEs(ev.cardId)}`,
-        durationMs: 1650,
+        durationMs: 2100,
       });
       continue;
     }
@@ -404,7 +486,7 @@ export function extractPlaybackUpdates(
         faction: f,
         title: '¡Victoria en el Bosque!',
         subtitle: `${ev.result.winnerIds.map((id) => FACTION_ES[view.players[id]!.faction].name).join(' y ')}`,
-        durationMs: 1500,
+        durationMs: 1950,
       });
       continue;
     }
@@ -421,7 +503,7 @@ export function extractPlaybackUpdates(
         subtitle: `${FACTION_ES[f].name} fabricó ${cardNameEs(ev.cardId)}${
           ev.vpGained > 0 ? ` (+${ev.vpGained} PV)` : ''
         }`,
-        durationMs: 1650,
+        durationMs: 2050,
       });
       continue;
     }
@@ -434,7 +516,40 @@ export function extractPlaybackUpdates(
         cardId: ev.cardId,
         tag: 'DECRETO',
         subtitle: `Decreto: agregó carta a ${DECREE_COL_ES[ev.column]}`,
-        durationMs: 1500,
+        durationMs: 1850,
+      });
+      continue;
+    }
+
+    if (ev.type === 'CARDS_DRAWN' && ev.destination === 'HAND' && ev.count > 0) {
+      const f = view.players[ev.playerId]?.faction ?? 'MARQUISE';
+      const singleVisibleCard =
+        ev.count === 1 && ev.cardIds && ev.cardIds.length === 1 ? ev.cardIds[0]! : null;
+      beats.push({
+        id: nextBeatId('t2-draw'),
+        tier: 'T2',
+        faction: f,
+        cardId: singleVisibleCard,
+        hiddenCard: !singleVisibleCard,
+        tag: 'ROBO',
+        subtitle: singleVisibleCard
+          ? `${FACTION_ES[f].name} robó ${cardNameEs(singleVisibleCard)}`
+          : `${FACTION_ES[f].name} robó ${pluralEs(ev.count, 'carta', 'cartas')}`,
+        durationMs: 1850,
+      });
+      continue;
+    }
+
+    if (ev.type === 'CARD_DISCARDED' && !interruptSpotlightCardIds.has(ev.cardId)) {
+      const f = view.players[ev.playerId]?.faction ?? 'MARQUISE';
+      beats.push({
+        id: nextBeatId('t2-discard'),
+        tier: 'T2',
+        faction: f,
+        cardId: ev.cardId,
+        tag: 'DESCARTE',
+        subtitle: `${FACTION_ES[f].name} descartó ${cardNameEs(ev.cardId)}`,
+        durationMs: 1850,
       });
       continue;
     }
@@ -450,7 +565,7 @@ export function extractPlaybackUpdates(
         subtitle: `Hospitales de Campaña rescató ${pluralEs(ev.restoredCount, 'guerrero', 'guerreros')} desde Claro ${clearingNum(
           ev.fromClearingId,
         )}`,
-        durationMs: 1650,
+        durationMs: 2100,
       });
       deltas.push({
         id: nextBeatId('dfh'),
@@ -475,7 +590,7 @@ export function extractPlaybackUpdates(
         subtitle: ev.cardId
           ? `Indignación en Claro ${clearingNum(ev.clearingId)}: ${FACTION_ES[f].name} entregó ${cardNameEs(ev.cardId)}`
           : `Indignación en Claro ${clearingNum(ev.clearingId)}: ${FACTION_ES[f].name} entregó 1 carta oculta`,
-        durationMs: 1600,
+        durationMs: 2050,
       });
       continue;
     }
@@ -489,7 +604,7 @@ export function extractPlaybackUpdates(
         cardId: ev.dominanceCardId,
         tag: 'DOMINACIÓN',
         subtitle: `${FACTION_ES[f].name} reclamó carta de Dominación`,
-        durationMs: 1550,
+        durationMs: 1950,
       });
       continue;
     }
@@ -648,25 +763,6 @@ export function extractPlaybackUpdates(
     }
   }
 
-  for (const vp of pendingNonBattleVps) {
-    const vpPlayer = view.players[vp.playerId];
-    const targetClearing: ClearingId | null =
-      lastActionFocus?.clearingId ??
-      (vpPlayer?.faction === 'VAGABOND' && view.board.vagabondLocation?.startsWith('C')
-        ? (view.board.vagabondLocation as ClearingId)
-        : null);
-    if (targetClearing) {
-      deltas.push({
-        id: nextBeatId('dvp'),
-        clearingId: targetClearing,
-        label: `${vp.amount > 0 ? `+${vp.amount}` : vp.amount} PV`,
-        color: '#b45309',
-        isVp: true,
-        staggerIndex: deltas.length,
-      });
-    }
-  }
-
   if (battle) {
     const stillInBattleDecision = isBattleDecisionReason(view.pendingDecision?.reason);
     if (!stillInBattleDecision && (battle.dice !== null || battle.removedSummary.length > 0)) {
@@ -677,15 +773,117 @@ export function extractPlaybackUpdates(
     }
   }
 
-  if (deltas.length > 0) {
-    // Re-index stagger safely and cap simultaneous delta badges
-    const capped = deltas.slice(0, 14).map((d, idx) => ({ ...d, staggerIndex: idx }));
-    beats.push({
-      id: nextBeatId('t4-deltas'),
-      tier: 'T4',
-      deltas: capped,
-      durationMs: 800,
-    });
+  flushDeltas();
+
+  if (!omitCinematic && !view.winner) {
+    const hasTurnStarted = newEvents.some((e) => e.type === 'TURN_STARTED');
+    const pd = view.pendingDecision;
+
+    if (!hasTurnStarted && pd) {
+      const switchedPlayer = Boolean(
+        prevContext?.deciderId && prevContext.deciderId !== pd.playerId,
+      );
+      const completedOtherSetup = newEvents.some(
+        (e) => e.type === 'SETUP_STEP_COMPLETED' && e.playerId !== pd.playerId,
+      );
+
+      // A) Setup handoffs between factions (e.g. Marquise finished -> Eyrie setup, Eyrie -> Vagabond)
+      if (switchedPlayer || completedOtherSetup) {
+        if (pd.reason === 'SETUP_EYRIE_LEADER') {
+          beats.push({
+            id: nextBeatId('t1-setup-eyrie'),
+            tier: 'T1',
+            faction: 'EYRIE',
+            title: 'Preparación: El Nido de Águilas',
+            subtitle: 'Nido y 6 guerreros desplegados · Elegí tu Líder inicial',
+            durationMs: 1650,
+          });
+        } else if (pd.reason === 'SETUP_EYRIE_CORNER') {
+          beats.push({
+            id: nextBeatId('t1-setup-eyrie-corner'),
+            tier: 'T1',
+            faction: 'EYRIE',
+            title: 'Preparación: El Nido de Águilas',
+            subtitle: 'Elegí la esquina inicial para tu Nido',
+            durationMs: 1600,
+          });
+        } else if (pd.reason === 'SETUP_VAGABOND_CHARACTER') {
+          const hasAllianceSetup = newEvents.some(
+            (e) => e.type === 'SETUP_STEP_COMPLETED' && e.faction === 'ALLIANCE',
+          );
+          beats.push({
+            id: nextBeatId('t1-setup-vb'),
+            tier: 'T1',
+            faction: 'VAGABOND',
+            title: 'Preparación: El Vagabundo',
+            subtitle: hasAllianceSetup
+              ? 'Alianza preparó 3 Partidarios · Elegí tu Personaje'
+              : 'Elegí tu Personaje y bosque inicial',
+            durationMs: 1650,
+          });
+        } else if (pd.reason === 'SETUP_VAGABOND_FOREST') {
+          beats.push({
+            id: nextBeatId('t1-setup-vb-forest'),
+            tier: 'T1',
+            faction: 'VAGABOND',
+            title: 'Preparación: El Vagabundo',
+            subtitle: 'Elegí el bosque inicial',
+            durationMs: 1500,
+          });
+        }
+      }
+
+      // B) Vagabond character chosen -> transition banner before Forest selection
+      if (
+        pd.reason === 'SETUP_VAGABOND_FOREST' &&
+        prevContext?.reason === 'SETUP_VAGABOND_CHARACTER' &&
+        view.factions.vagabond?.character
+      ) {
+        const cid = view.factions.vagabond.character;
+        beats.push({
+          id: nextBeatId('t1-vb-char'),
+          tier: 'T1',
+          faction: 'VAGABOND',
+          characterId: cid,
+          title: `Personaje: ${CHARACTER_ES[cid]}`,
+          subtitle: 'Objetos iniciales equipados · Elegí tu Bosque inicial',
+          durationMs: 1550,
+        });
+      }
+
+      // C) Mid-turn major faction handoffs / interrupts
+      if (switchedPlayer) {
+        if (pd.reason === 'FIELD_HOSPITALS') {
+          beats.push({
+            id: nextBeatId('t1-fh'),
+            tier: 'T1',
+            faction: 'MARQUISE',
+            title: 'Hospitales de Campaña',
+            subtitle: 'El Marquesado decide si rescata guerreros',
+            durationMs: 1400,
+          });
+        } else if (pd.reason === 'OUTRAGE_PAY_CARD') {
+          const nextFaction = view.players[pd.playerId]?.faction ?? 'MARQUISE';
+          beats.push({
+            id: nextBeatId('t1-outrage-pay'),
+            tier: 'T1',
+            faction: nextFaction,
+            title: '¡Indignación!',
+            subtitle: `${FACTION_ES[nextFaction].name} debe entregar 1 carta a la Alianza`,
+            durationMs: 1450,
+          });
+        } else if (pd.reason === 'WA_BASE_LOSS_DISCARD_SUPPORTERS') {
+          beats.push({
+            id: nextBeatId('t1-wa-loss'),
+            tier: 'T1',
+            faction: 'ALLIANCE',
+            title: 'Pérdida de Base',
+            subtitle: 'La Alianza debe ajustar su reserva de Partidarios',
+            durationMs: 1450,
+          });
+        }
+      }
+    }
   }
 
   return { beats, nextBattle: battle, lastActionFocus };

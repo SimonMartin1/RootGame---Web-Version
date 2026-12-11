@@ -2,6 +2,8 @@ import type { RedactedEvent } from '@root/engine';
 
 import lobbyMusicUrl from '../Soundeffects/lobby.mp3';
 import cardFlipUrl from '../Soundeffects/card-flip.mp3';
+import click1Url from '../Soundeffects/click1.mp3';
+import click2Url from '../Soundeffects/click2.mp3';
 import diceRollUrl from '../Soundeffects/dice-roll.mp3';
 import turnChimeUrl from '../Soundeffects/turn-chime.mp3';
 import woodMoveUrl from '../Soundeffects/wood-move.mp3';
@@ -17,7 +19,14 @@ const GAME_TRACK_URLS = Object.keys(gameTrackModules)
   .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
   .map((k) => gameTrackModules[k]!);
 
-export type SfxKind = 'cardFlip' | 'diceRoll' | 'turnChime' | 'woodMove' | 'woodPlace';
+export type SfxKind =
+  | 'uiClickPrimary'
+  | 'uiClickSecondary'
+  | 'cardFlip'
+  | 'diceRoll'
+  | 'turnChime'
+  | 'woodMove'
+  | 'woodPlace';
 export type MusicScene = 'NONE' | 'LOBBY' | 'GAME';
 
 export interface PlaySfxOptions {
@@ -42,6 +51,7 @@ interface SfxClipConfig {
   gain: number;
   cooldownMs: number;
   priority: number;
+  isUi?: boolean;
 }
 
 const AUDIO_STORAGE_KEY = 'root_audio_settings';
@@ -56,6 +66,28 @@ const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
 };
 
 const SFX_CLIPS: Record<SfxKind, SfxClipConfig> = {
+  uiClickPrimary: {
+    url: click1Url,
+    startSec: 1.32,
+    durationSec: 0.28,
+    fadeInSec: 0.008,
+    fadeOutSec: 0.07,
+    gain: 0.88,
+    cooldownMs: 110,
+    priority: 0,
+    isUi: true,
+  },
+  uiClickSecondary: {
+    url: click2Url,
+    startSec: 0.0,
+    durationSec: 0.24,
+    fadeInSec: 0.008,
+    fadeOutSec: 0.09,
+    gain: 0.68,
+    cooldownMs: 110,
+    priority: 0,
+    isUi: true,
+  },
   woodPlace: {
     url: woodPlaceUrl,
     startSec: 0.0,
@@ -589,18 +621,27 @@ class AudioManager {
     if (!ignoreCooldown) {
       const last = this.lastSfxPlayedAt[kind] ?? 0;
       if (now - last < clip.cooldownMs) return;
-      if (this.activeSfxVoices.has(kind)) return;
-      if (now - this.lastAnySfxAt < GLOBAL_SFX_MIN_GAP_MS && clip.priority <= this.lastAnySfxPriority) {
-        return;
+      if (clip.isUi) {
+        // Stop any other active UI click voice so rapid clicks stay crisp and never stack
+        for (const activeKind of [...this.activeSfxVoices.keys()]) {
+          if (SFX_CLIPS[activeKind].isUi) {
+            this.stopSfxVoice(activeKind);
+          }
+        }
+      } else {
+        if (this.activeSfxVoices.has(kind)) return;
+        if (now - this.lastAnySfxAt < GLOBAL_SFX_MIN_GAP_MS && clip.priority <= this.lastAnySfxPriority) {
+          return;
+        }
       }
     } else if (this.activeSfxVoices.has(kind)) {
       this.stopSfxVoice(kind);
     }
 
-    if (this.activeSfxVoices.size >= MAX_CONCURRENT_SFX) {
+    if (!clip.isUi && this.activeSfxVoices.size >= MAX_CONCURRENT_SFX) {
       let lowestEntry: [SfxKind, { priority: number; stop: () => void }] | null = null;
       for (const entry of this.activeSfxVoices.entries()) {
-        if (!lowestEntry || entry[1].priority < lowestEntry[1].priority) {
+        if (!SFX_CLIPS[entry[0]].isUi && (!lowestEntry || entry[1].priority < lowestEntry[1].priority)) {
           lowestEntry = entry;
         }
       }
@@ -612,8 +653,10 @@ class AudioManager {
     }
 
     this.lastSfxPlayedAt[kind] = now;
-    this.lastAnySfxAt = now;
-    this.lastAnySfxPriority = clip.priority;
+    if (!clip.isUi) {
+      this.lastAnySfxAt = now;
+      this.lastAnySfxPriority = clip.priority;
+    }
 
     const ctx = this.getAudioContext();
     const cachedBuffer = this.sfxBuffers[kind];

@@ -1,24 +1,22 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { getCardDef } from '@root/engine';
 import { useGameStore } from '../store.js';
-import { CARD_KIND_ES, cardNameEs, clearingNum, FACTION_ES, pluralEs, SUIT_ES } from '../ui/i18n.js';
+import { EYRIE_LEADER_ART, VAGABOND_CHAR_ART } from '../ui/factionCards.js';
+import { clearingNum, FACTION_ES, pluralEs } from '../ui/i18n.js';
 import {
-  CardArtSvg,
-  DeckIconSvg,
   FactionCrestImg,
   FactionMeepleSvg,
-  SuitBadgeSvg,
   SwordIconSvg,
 } from '../ui/icons.js';
 import { AUTUMN_CLEARING_COORDS } from '../ui/mapSprites.js';
 import { TOKEN_SPRITES } from '../ui/sprites.js';
+import { RootCard, RootCardBack } from './RootCard.js';
 
 export const TabletopOverlays: React.FC = () => {
   const activeBeat = useGameStore((s) => s.activeBeat);
   const animationSpeed = useGameStore((s) => s.animationSpeed);
   const battleOverlay = useGameStore((s) => s.battleOverlay);
-  const skipPlayback = useGameStore((s) => s.skipPlayback);
+  const advanceBeat = useGameStore((s) => s.advanceBeat);
   const dismissBattleOverlay = useGameStore((s) => s.dismissBattleOverlay);
 
   const speedFactor = animationSpeed === '2x' ? 0.5 : 1;
@@ -52,7 +50,7 @@ export const TabletopOverlays: React.FC = () => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            onClick={skipPlayback}
+            onClick={advanceBeat}
             title="Hacé clic o presioná Espacio para continuar"
           >
             <motion.div
@@ -64,7 +62,21 @@ export const TabletopOverlays: React.FC = () => {
               transition={{ type: 'spring', stiffness: 320, damping: 26 }}
             >
               <div className="announcer-crest">
-                <FactionCrestImg faction={activeBeat.faction} height={70} />
+                {activeBeat.leaderId ? (
+                  <img
+                    src={EYRIE_LEADER_ART[activeBeat.leaderId]}
+                    alt=""
+                    className="announcer-leader-portrait"
+                  />
+                ) : activeBeat.characterId ? (
+                  <img
+                    src={VAGABOND_CHAR_ART[activeBeat.characterId]}
+                    alt=""
+                    className="announcer-leader-portrait"
+                  />
+                ) : (
+                  <FactionCrestImg faction={activeBeat.faction} height={70} />
+                )}
               </div>
               <div className="announcer-text">
                 <div
@@ -90,61 +102,31 @@ export const TabletopOverlays: React.FC = () => {
 
       {/* T2 Enlarged Card Spotlight (with Card Back when hiddenCard is true) */}
       <AnimatePresence>
-        {isT2 && activeBeat && activeBeat.tier === 'T2' && (() => {
-          const def = activeBeat.cardId ? getCardDef(activeBeat.cardId) : null;
-          const sm = def ? SUIT_ES[def.suit] : null;
-          return (
+        {isT2 && activeBeat && activeBeat.tier === 'T2' && (
+          <div key={activeBeat.id} className="card-spotlight-stage">
             <motion.div
-              key={activeBeat.id}
               className="card-spotlight"
-              initial={{ opacity: 0, scale: 0.62, y: 110, rotate: -5 }}
-              animate={{ opacity: 1, scale: 1.15, y: 0, rotate: 0 }}
-              exit={{ opacity: 0, scale: 0.82, y: -36 }}
-              transition={{ type: 'spring', stiffness: 290, damping: 23 }}
+              onClick={advanceBeat}
+              title="Hacé clic o presioná Espacio para continuar"
+              initial={{ opacity: 0, scale: 0.84, y: 24, rotate: -3 }}
+              animate={{ opacity: 1, scale: 1, y: 0, rotate: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: -22 }}
+              transition={{ type: 'spring', stiffness: 290, damping: 24 }}
             >
               {activeBeat.tag && (
                 <span className={`spotlight-tag ${activeBeat.isInterrupt ? 'is-interrupt' : ''}`}>
                   {activeBeat.tag}
                 </span>
               )}
-              {activeBeat.hiddenCard || !def || !sm ? (
-                <div className="spotlight-card-frame is-card-back">
-                  <div className="card-back-inner">
-                    <DeckIconSvg size={32} />
-                    <strong>ROOT</strong>
-                    <span>Carta Oculta</span>
-                  </div>
-                </div>
+              {activeBeat.hiddenCard || !activeBeat.cardId ? (
+                <RootCardBack variant="expanded" className="rc-spotlight-shadow" />
               ) : (
-                <div className="spotlight-card-frame">
-                  <div className="hc-top" style={{ background: sm.color }}>
-                    <SuitBadgeSvg suit={def.suit} size={16} />
-                    <span>{sm.label}</span>
-                  </div>
-                  <div className="spotlight-card-body">
-                    <CardArtSvg kind={def.kind} suit={def.suit} itemType={def.itemType} />
-                    <strong className="spotlight-card-title">
-                      {cardNameEs(activeBeat.cardId!)}
-                    </strong>
-                    <span className="hc-kind">{CARD_KIND_ES[def.kind] ?? def.kind}</span>
-                  </div>
-                  <div className="hc-foot">
-                    {def.craftCost.length > 0 ? (
-                      <span className="hc-cost-pips">
-                        {def.craftCost.map((s, i) =>
-                          s === 'ANY' ? (
-                            <span key={i} className="any-pip">?</span>
-                          ) : (
-                            <SuitBadgeSvg key={i} suit={s} size={12} />
-                          ),
-                        )}
-                      </span>
-                    ) : (
-                      <span>Sin costo</span>
-                    )}
-                    {def.vp ? <span className="hc-vp">+{def.vp} PV</span> : null}
-                  </div>
-                </div>
+                <RootCard
+                  cardId={activeBeat.cardId}
+                  variant="expanded"
+                  layoutId={`card-${activeBeat.cardId}`}
+                  className="rc-spotlight-shadow"
+                />
               )}
               <div
                 className="spotlight-caption"
@@ -153,8 +135,8 @@ export const TabletopOverlays: React.FC = () => {
                 {activeBeat.subtitle}
               </div>
             </motion.div>
-          );
-        })()}
+          </div>
+        )}
       </AnimatePresence>
 
       {/* T3 Floating Battle Resolution Overlay */}

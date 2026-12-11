@@ -6,16 +6,19 @@ import {
 } from '@root/engine';
 import { useGameStore } from '../store.js';
 import fondoMenuUrl from '../ui/fondo_menu.jpeg';
+import rootLogoUrl from '../ui/logo.webp';
+import { audioManager } from '../ui/audio.js';
 import { AudioSettingsControl } from './AudioSettingsControl.js';
+import { FactionMapCompendium, MainGameGuide, MainMenuSettings } from './MainMenuSections.js';
 import { FACTION_ES } from '../ui/i18n.js';
 import {
   CheckIconSvg,
   ClockIconSvg,
   CopyIconSvg,
   EyeIconSvg,
-  FactionCrestImg,
   FactionMeepleSvg,
 } from '../ui/icons.js';
+import { ImplementedFactionPortrait } from '../ui/FactionPortraitIcon.js';
 
 const ALL_FACTIONS: FactionId[] = ['MARQUISE', 'EYRIE', 'ALLIANCE', 'VAGABOND'];
 
@@ -82,7 +85,8 @@ export const LobbyScreen: React.FC = () => {
   const resetToLobby = useGameStore((s) => s.resetToLobby);
   const clearError = useGameStore((s) => s.clearError);
 
-  const [tab, setTab] = useState<'ONLINE' | 'HOTSEAT'>('ONLINE');
+  const [mainSection, setMainSection] = useState<'MODES' | 'COLLECTION' | 'GUIDE' | 'SETTINGS' | null>(null);
+  const [modeTab, setModeTab] = useState<'ONLINE' | 'HOTSEAT'>('ONLINE');
 
   const [username, setUsername] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
@@ -110,7 +114,8 @@ export const LobbyScreen: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('join');
     if (code) {
-      setTab('ONLINE');
+      setMainSection('MODES');
+      setModeTab('ONLINE');
       setJoinCode(code.toUpperCase());
     }
   }, []);
@@ -128,6 +133,7 @@ export const LobbyScreen: React.FC = () => {
   const reachPct = Math.min(100, Math.round((reachSum / Math.max(minReach, 1)) * 100));
 
   const handleFactionChange = (seatIdx: number, next: FactionId) => {
+    audioManager.playSfx('uiClickPrimary');
     setFactions((prev) => {
       const copy = [...prev];
       const existingIdx = copy.findIndex((f, i) => i !== seatIdx && f === next);
@@ -141,6 +147,7 @@ export const LobbyScreen: React.FC = () => {
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    audioManager.playSfx('uiClickPrimary');
     setLocalError(null);
     try {
       await authenticateFriend(username, recoveryCode || undefined);
@@ -150,6 +157,7 @@ export const LobbyScreen: React.FC = () => {
   };
 
   const handleCreateOnline = async () => {
+    audioManager.playSfx('uiClickPrimary');
     setLocalError(null);
     try {
       await createAndConnectOnlineGame({
@@ -165,6 +173,7 @@ export const LobbyScreen: React.FC = () => {
 
   const handleJoinOnline = async (e: React.FormEvent) => {
     e.preventDefault();
+    audioManager.playSfx('uiClickPrimary');
     setLocalError(null);
     try {
       await joinAndConnectOnlineGame(joinCode, joinAsSpectator);
@@ -204,7 +213,14 @@ export const LobbyScreen: React.FC = () => {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <AudioSettingsControl variant="lobby" />
-              <button type="button" className="parchment-btn" onClick={resetToLobby}>
+              <button
+                type="button"
+                className="parchment-btn"
+                onClick={() => {
+                  audioManager.playSfx('uiClickPrimary');
+                  resetToLobby();
+                }}
+              >
                 Salir de la sala
               </button>
             </div>
@@ -217,6 +233,7 @@ export const LobbyScreen: React.FC = () => {
                 type="button"
                 className="mini-parchment-btn"
                 onClick={() => {
+                  audioManager.playSfx('uiClickSecondary');
                   setLocalError(null);
                   clearError();
                 }}
@@ -237,6 +254,7 @@ export const LobbyScreen: React.FC = () => {
                 className={copiedLink ? 'parchment-primary-btn' : 'parchment-btn'}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 onClick={() => {
+                  audioManager.playSfx('uiClickPrimary');
                   void navigator.clipboard?.writeText(inviteUrl);
                   setCopiedLink(true);
                   window.setTimeout(() => setCopiedLink(false), 2000);
@@ -296,10 +314,13 @@ export const LobbyScreen: React.FC = () => {
                           borderColor: isMine ? meta.color : undefined,
                           background: isMine ? meta.tint : undefined,
                         }}
-                        onClick={() => selectOnlineFaction(isMine ? null : f)}
+                        onClick={() => {
+                          audioManager.playSfx('uiClickPrimary');
+                          selectOnlineFaction(isMine ? null : f);
+                        }}
                       >
                         <div className="fpc-crest-wrap">
-                          <FactionCrestImg faction={f} height={82} />
+                          <ImplementedFactionPortrait faction={f} size={82} className="faction-setup-icon" />
                         </div>
                         <div className="fpc-head">
                           <span className="fpc-reach">Alcance {FACTION_REACH[f]}</span>
@@ -344,7 +365,10 @@ export const LobbyScreen: React.FC = () => {
                         <button
                           type="button"
                           className={p.isReady ? 'parchment-primary-btn' : 'parchment-btn'}
-                          onClick={() => toggleOnlineReady(!p.isReady)}
+                          onClick={() => {
+                            audioManager.playSfx('uiClickPrimary');
+                            toggleOnlineReady(!p.isReady);
+                          }}
                         >
                           {p.isReady ? 'Listo ✓' : 'Marcar Listo'}
                         </button>
@@ -372,7 +396,10 @@ export const LobbyScreen: React.FC = () => {
                   type="button"
                   className="parchment-primary-btn"
                   disabled={!lobbyState.canStart}
-                  onClick={startOnlineGame}
+                  onClick={() => {
+                    audioManager.playSfx('uiClickPrimary');
+                    startOnlineGame();
+                  }}
                 >
                   Iniciar Partida
                 </button>
@@ -388,43 +415,88 @@ export const LobbyScreen: React.FC = () => {
     <div className="lobby-page">
       <LobbyWoodlandBackdrop />
       <div className="lobby-wrap">
-        <div className="lobby-audio-corner">
-          <AudioSettingsControl variant="lobby" />
-        </div>
         <div className="lobby-crest-header">
-          <div className="lobby-meeple-parade">
-            <FactionMeepleSvg faction="MARQUISE" size={32} />
-            <FactionMeepleSvg faction="EYRIE" size={32} />
-            <FactionMeepleSvg faction="ALLIANCE" size={32} />
-            <FactionMeepleSvg faction="VAGABOND" size={32} />
-          </div>
-          <h1 className="lobby-title">ROOT — Edición de Mesa</h1>
+          <img
+            src={rootLogoUrl}
+            alt="ROOT — Edición de Mesa"
+            className="lobby-logo-img"
+            draggable={false}
+          />
+          <h1 className="sr-only">ROOT — Edición de Mesa</h1>
           <p className="lobby-sub">
-            Un juego asimétrico de aventura y guerra en el Bosque de Otoño. Armá sala online con amigos o jugá en modo local.
+            Un juego asimétrico de aventura y guerra en el Bosque. Armá sala online con amigos o jugá en modo local.
           </p>
         </div>
 
-        {/* Segmented Tab Switcher */}
-        <div className="segmented-tabs" role="tablist">
+        <div className="segmented-tabs main-menu-tabs" role="tablist" aria-label="Secciones del menú principal">
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'ONLINE'}
-            className={`seg-tab-btn ${tab === 'ONLINE' ? 'is-active' : ''}`}
-            onClick={() => setTab('ONLINE')}
+            aria-selected={mainSection === 'MODES'}
+            className={`seg-tab-btn ${mainSection === 'MODES' ? 'is-active' : ''}`}
+            onClick={() => {
+              audioManager.playSfx('uiClickPrimary');
+              setMainSection('MODES');
+            }}
           >
-            Multijugador Online
+            Modos
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'HOTSEAT'}
-            className={`seg-tab-btn ${tab === 'HOTSEAT' ? 'is-active' : ''}`}
-            onClick={() => setTab('HOTSEAT')}
+            aria-selected={mainSection === 'COLLECTION'}
+            className={`seg-tab-btn ${mainSection === 'COLLECTION' ? 'is-active' : ''}`}
+            onClick={() => {
+              audioManager.playSfx('uiClickPrimary');
+              setMainSection('COLLECTION');
+            }}
           >
-            Local
+            Explorar
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainSection === 'SETTINGS'}
+            className={`seg-tab-btn ${mainSection === 'SETTINGS' ? 'is-active' : ''}`}
+            onClick={() => {
+              audioManager.playSfx('uiClickPrimary');
+              setMainSection('SETTINGS');
+            }}
+          >
+            Ajustes
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mainSection === 'GUIDE'}
+            className={`seg-tab-btn ${mainSection === 'GUIDE' ? 'is-active' : ''}`}
+            onClick={() => {
+              audioManager.playSfx('uiClickPrimary');
+              setMainSection('GUIDE');
+            }}
+          >
+            Guía
           </button>
         </div>
+
+        {mainSection === 'MODES' && (
+          <div className="segmented-tabs game-mode-tabs" role="tablist" aria-label="Modo de juego">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modeTab === 'ONLINE'}
+              className={`seg-tab-btn ${modeTab === 'ONLINE' ? 'is-active' : ''}`}
+              onClick={() => { audioManager.playSfx('uiClickSecondary'); setModeTab('ONLINE'); }}
+            >Multijugador Online</button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modeTab === 'HOTSEAT'}
+              className={`seg-tab-btn ${modeTab === 'HOTSEAT' ? 'is-active' : ''}`}
+              onClick={() => { audioManager.playSfx('uiClickSecondary'); setModeTab('HOTSEAT'); }}
+            >Local</button>
+          </div>
+        )}
 
         {(errorBanner || localError) && (
           <div className="error-toast" style={{ borderRadius: 8, marginBottom: 12 }}>
@@ -442,7 +514,13 @@ export const LobbyScreen: React.FC = () => {
           </div>
         )}
 
-        {tab === 'ONLINE' ? (
+        {mainSection === 'COLLECTION' ? (
+          <FactionMapCompendium />
+        ) : mainSection === 'SETTINGS' ? (
+          <MainMenuSettings />
+        ) : mainSection === 'GUIDE' ? (
+          <MainGameGuide />
+        ) : mainSection === 'MODES' && modeTab === 'ONLINE' ? (
           <div className="lobby-grid">
             {!onlineUser ? (
               <form className="lobby-row" onSubmit={handleAuthSubmit} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
@@ -477,7 +555,14 @@ export const LobbyScreen: React.FC = () => {
                   <span>
                     Conectado como <strong>{onlineUser.username}</strong>
                   </span>
-                  <button type="button" className="parchment-btn" onClick={logoutFriend}>
+                  <button
+                    type="button"
+                    className="parchment-btn"
+                    onClick={() => {
+                      audioManager.playSfx('uiClickSecondary');
+                      logoutFriend();
+                    }}
+                  >
                     Cambiar usuario
                   </button>
                 </div>
@@ -494,7 +579,10 @@ export const LobbyScreen: React.FC = () => {
                             key={n}
                             type="button"
                             className={`pill-opt ${onlinePlayerCount === n ? 'is-active' : ''}`}
-                            onClick={() => setOnlinePlayerCount(n)}
+                            onClick={() => {
+                              audioManager.playSfx('uiClickSecondary');
+                              setOnlinePlayerCount(n);
+                            }}
                           >
                             {n}J
                           </button>
@@ -510,7 +598,10 @@ export const LobbyScreen: React.FC = () => {
                             key={String(sec)}
                             type="button"
                             className={`pill-opt ${onlineTimer === sec ? 'is-active' : ''}`}
-                            onClick={() => setOnlineTimer(sec)}
+                            onClick={() => {
+                              audioManager.playSfx('uiClickSecondary');
+                              setOnlineTimer(sec);
+                            }}
                           >
                             {sec ? `${sec}s` : 'Libre'}
                           </button>
@@ -522,7 +613,10 @@ export const LobbyScreen: React.FC = () => {
                       <input
                         type="checkbox"
                         checked={allowSpectators}
-                        onChange={(e) => setAllowSpectators(e.target.checked)}
+                        onChange={(e) => {
+                          audioManager.playSfx('uiClickSecondary');
+                          setAllowSpectators(e.target.checked);
+                        }}
                       />
                       <span>Espectadores</span>
                     </label>
@@ -548,7 +642,10 @@ export const LobbyScreen: React.FC = () => {
                       <input
                         type="checkbox"
                         checked={joinAsSpectator}
-                        onChange={(e) => setJoinAsSpectator(e.target.checked)}
+                        onChange={(e) => {
+                          audioManager.playSfx('uiClickSecondary');
+                          setJoinAsSpectator(e.target.checked);
+                        }}
                       />
                       <span>Entrar como Espectador</span>
                     </label>
@@ -560,7 +657,7 @@ export const LobbyScreen: React.FC = () => {
               </>
             )}
           </div>
-        ) : (
+        ) : mainSection === 'MODES' ? (
           <div className="lobby-grid">
             {/* Player count & Reach Gauge */}
             <div className="lobby-row">
@@ -572,7 +669,10 @@ export const LobbyScreen: React.FC = () => {
                       key={n}
                       type="button"
                       className={`pill-opt ${playerCount === n ? 'is-active' : ''}`}
-                      onClick={() => setPlayerCount(n)}
+                      onClick={() => {
+                        audioManager.playSfx('uiClickSecondary');
+                        setPlayerCount(n);
+                      }}
                     >
                       {n}J
                     </button>
@@ -618,11 +718,14 @@ export const LobbyScreen: React.FC = () => {
                         borderColor: isEditing ? meta.color : undefined,
                         background: isEditing ? meta.tint : undefined,
                       }}
-                      onClick={() => setActiveSeatIdx(idx)}
+                      onClick={() => {
+                        audioManager.playSfx('uiClickPrimary');
+                        setActiveSeatIdx(idx);
+                      }}
                     >
                       <span className="seat-num">Turno {idx + 1}</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <FactionMeepleSvg faction={f} size={20} />
+                        <ImplementedFactionPortrait faction={f} size={27} className="faction-setup-icon is-small" />
                         <strong style={{ color: meta.color }}>{meta.short}</strong>
                       </div>
                     </button>
@@ -647,7 +750,7 @@ export const LobbyScreen: React.FC = () => {
                       onClick={() => handleFactionChange(activeSeatIdx, f)}
                     >
                       <div className="fpc-crest-wrap">
-                        <FactionCrestImg faction={f} height={82} />
+                        <ImplementedFactionPortrait faction={f} size={82} className="faction-setup-icon" />
                       </div>
                       <div className="fpc-head">
                         <span className="fpc-reach">Alcance {FACTION_REACH[f]}</span>
@@ -678,7 +781,10 @@ export const LobbyScreen: React.FC = () => {
                 <button
                   type="button"
                   className="parchment-btn"
-                  onClick={() => setSeed(`root-${Math.floor(Math.random() * 100000)}`)}
+                  onClick={() => {
+                    audioManager.playSfx('uiClickSecondary');
+                    setSeed(`root-${Math.floor(Math.random() * 100000)}`);
+                  }}
                 >
                   Aleatoria
                 </button>
@@ -692,7 +798,10 @@ export const LobbyScreen: React.FC = () => {
                       key={String(sec)}
                       type="button"
                       className={`pill-opt ${timerSeconds === sec ? 'is-active' : ''}`}
-                      onClick={() => setTimerSeconds(sec)}
+                      onClick={() => {
+                        audioManager.playSfx('uiClickSecondary');
+                        setTimerSeconds(sec);
+                      }}
                     >
                       {sec ? `${sec}s` : 'Libre'}
                     </button>
@@ -704,7 +813,10 @@ export const LobbyScreen: React.FC = () => {
                 <input
                   type="checkbox"
                   checked={privacyCurtain}
-                  onChange={(e) => setPrivacyCurtain(e.target.checked)}
+                  onChange={(e) => {
+                    audioManager.playSfx('uiClickSecondary');
+                    setPrivacyCurtain(e.target.checked);
+                  }}
                 />
                 <span>Cortina de privacidad</span>
               </label>
@@ -716,6 +828,7 @@ export const LobbyScreen: React.FC = () => {
                 className="parchment-primary-btn"
                 onClick={() => {
                   if (!uniqueOk) return;
+                  audioManager.playSfx('uiClickPrimary');
                   startHotSeatGame({
                     seed: seed.trim() || `root-${Date.now()}`,
                     players: activeFactions.map((faction, idx) => ({
@@ -732,7 +845,7 @@ export const LobbyScreen: React.FC = () => {
               </button>
             </div>
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

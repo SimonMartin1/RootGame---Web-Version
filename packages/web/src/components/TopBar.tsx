@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useGameStore, type UiLayoutMode } from '../store.js';
-import type { ViewerMode } from '../localHotSeatTransport.js';
+import { useGameStore } from '../store.js';
 import { FACTION_ES, PHASE_ES } from '../ui/i18n.js';
 import {
   BookIconSvg,
@@ -11,23 +10,15 @@ import {
   FactionMeepleSvg,
   TrophyIconSvg,
 } from '../ui/icons.js';
-import type { AnimationSpeed } from '../ui/playback.js';
-import { AudioSettingsControl } from './AudioSettingsControl.js';
+import { audioManager } from '../ui/audio.js';
+import { GameMenuModal } from './GameMenuModal.js';
 
 const VP_CELLS = Array.from({ length: 31 }, (_, i) => i);
-
-const LAYOUT_OPTIONS: Array<{ id: UiLayoutMode; label: string; tip: string }> = [
-  { id: 'NORMAL', label: 'Normal', tip: 'Mostrar paneles laterales flotantes' },
-  { id: 'COMPACT', label: 'Compacto', tip: 'Colapsar paneles a rieles de íconos ([ / ])' },
-  { id: 'FOCUS', label: 'Foco', tip: 'Solo mapa y HUD mínimo (atajo H)' },
-];
 
 export const TopBar: React.FC = () => {
   const mode = useGameStore((s) => s.mode);
   const view = useGameStore((s) => s.view);
   const events = useGameStore((s) => s.events);
-  const viewerMode = useGameStore((s) => s.viewerMode);
-  const privacyCurtainEnabled = useGameStore((s) => s.privacyCurtainEnabled);
   const onlineCode = useGameStore((s) => s.onlineCode);
   const onlineRole = useGameStore((s) => s.onlineRole);
   const wsConnected = useGameStore((s) => s.wsConnected);
@@ -35,19 +26,13 @@ export const TopBar: React.FC = () => {
   const remainingSeconds = useGameStore((s) => s.remainingSeconds);
   const timerPaused = useGameStore((s) => s.timerPaused);
   const inspectedFaction = useGameStore((s) => s.inspectedFaction);
-  const layoutMode = useGameStore((s) => s.layoutMode);
-  const animationSpeed = useGameStore((s) => s.animationSpeed);
-  const setViewerMode = useGameStore((s) => s.setViewerMode);
-  const setPrivacyCurtainEnabled = useGameStore((s) => s.setPrivacyCurtainEnabled);
+  const audioSettings = useGameStore((s) => s.audioSettings);
   const toggleTimerPause = useGameStore((s) => s.toggleTimerPause);
   const setInspectedFaction = useGameStore((s) => s.setInspectedFaction);
   const openFactionBoardModal = useGameStore((s) => s.openFactionBoardModal);
-  const setLayoutMode = useGameStore((s) => s.setLayoutMode);
-  const setAnimationSpeed = useGameStore((s) => s.setAnimationSpeed);
-  const resetToLobby = useGameStore((s) => s.resetToLobby);
 
   const [vpPops, setVpPops] = useState<Array<{ id: string; playerId: string; amount: number }>>([]);
-  const [showRulesModal, setShowRulesModal] = useState(false);
+  const [showMenuModal, setShowMenuModal] = useState(false);
   const lastVpSeqRef = useRef<number | null>(null);
   const headerRef = useRef<HTMLElement>(null);
 
@@ -104,6 +89,8 @@ export const TopBar: React.FC = () => {
   const activeId = view.turn.order[view.turn.activePlayerIndex]!;
   const deciderId = view.pendingDecision?.playerId ?? activeId;
   const activeFaction = view.players[deciderId]!.faction;
+  const isSilenced =
+    audioSettings.muted || (!audioSettings.musicEnabled && !audioSettings.sfxEnabled);
 
   return (
     <>
@@ -119,10 +106,69 @@ export const TopBar: React.FC = () => {
             >
               <FactionMeepleSvg faction={activeFaction} size={18} />
               <span>
-                R{view.turn.roundNumber} · {PHASE_ES[view.turn.phase].toUpperCase()} —{' '}
-                {FACTION_ES[activeFaction].short}
+                R{view.turn.roundNumber} — {FACTION_ES[activeFaction].short}
               </span>
             </div>
+
+            {view.turn.phase === 'SETUP' ? (
+              <div className="day-phase-stepper is-setup" title="Preparación inicial del tablero">
+                <span className="dps-step is-active is-setup">
+                  <span>{PHASE_ES.SETUP}</span>
+                </span>
+              </div>
+            ) : (
+              <div className="day-phase-stepper" aria-label="Momento del día">
+                {(
+                  [
+                    { id: 'BIRDSONG', label: 'Amanecer' },
+                    { id: 'DAYLIGHT', label: 'Día' },
+                    { id: 'EVENING', label: 'Atardecer' },
+                  ] as const
+                ).map((step, idx, arr) => {
+                  const activeIdx = arr.findIndex((s) => s.id === view.turn.phase);
+                  const isActive = idx === activeIdx;
+                  const isDone = activeIdx > -1 && idx < activeIdx;
+                  return (
+                    <span
+                      key={step.id}
+                      className={`dps-step is-${step.id.toLowerCase()} ${
+                        isActive ? 'is-active' : isDone ? 'is-done' : ''
+                      }`}
+                      title={`Fase del turno: ${step.label}`}
+                    >
+                      {step.id === 'BIRDSONG' && (
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M12 3v3" />
+                          <path d="M5.2 9.2l2.1 2.1" />
+                          <path d="M18.8 9.2l-2.1 2.1" />
+                          <path d="M3 17h18" />
+                          <path d="M7 17a5 5 0 0 1 10 0" />
+                        </svg>
+                      )}
+                      {step.id === 'DAYLIGHT' && (
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="4" />
+                          <path d="M12 2v2" />
+                          <path d="M12 20v2" />
+                          <path d="M4.93 4.93l1.41 1.41" />
+                          <path d="M17.66 17.66l1.41 1.41" />
+                          <path d="M2 12h2" />
+                          <path d="M20 12h2" />
+                          <path d="M6.34 17.66l-1.41 1.41" />
+                          <path d="M19.07 4.93l-1.41 1.41" />
+                        </svg>
+                      )}
+                      {step.id === 'EVENING' && (
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                        </svg>
+                      )}
+                      <span>{step.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="tb-factions">
               {view.turn.order.map((pId) => {
@@ -143,7 +189,10 @@ export const TopBar: React.FC = () => {
                         borderColor: isTurn || isInspected ? meta.color : undefined,
                         background: isTurn ? meta.tint : undefined,
                       }}
-                      onClick={() => setInspectedFaction(isInspected ? null : p.faction)}
+                      onClick={() => {
+                        audioManager.playSfx('uiClickSecondary');
+                        setInspectedFaction(isInspected ? null : p.faction);
+                      }}
                       title={`Ver tablero de ${meta.name} (Mano: ${p.handCount})`}
                     >
                       <FactionMeepleSvg faction={p.faction} size={20} />
@@ -178,40 +227,6 @@ export const TopBar: React.FC = () => {
           </div>
 
           <div className="tb-right-controls">
-            {/* Layout Mode Switcher */}
-            <div className="speed-toggle" role="group" aria-label="Modo de vista">
-              {LAYOUT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`speed-btn ${layoutMode === opt.id ? 'is-active' : ''}`}
-                  onClick={() => setLayoutMode(opt.id)}
-                  title={opt.tip}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Animation Speed Switcher */}
-            <div className="speed-toggle" role="group" aria-label="Velocidad de animaciones">
-              {(['1x', '2x', 'SKIP'] as AnimationSpeed[]).map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  className={`speed-btn ${animationSpeed === spd ? 'is-active' : ''}`}
-                  onClick={() => setAnimationSpeed(spd)}
-                  title={
-                    spd === 'SKIP'
-                      ? 'Saltar animaciones y mostrar resultado directo'
-                      : `Velocidad de animaciones ${spd}`
-                  }
-                >
-                  {spd === 'SKIP' ? 'Saltar' : spd}
-                </button>
-              ))}
-            </div>
-
             {remainingSeconds !== null && (
               <span className={`tb-pill ${remainingSeconds <= 15 ? 'is-danger' : ''}`}>
                 <ClockIconSvg size={13} />
@@ -220,7 +235,10 @@ export const TopBar: React.FC = () => {
                   <button
                     type="button"
                     className="tb-mini-btn"
-                    onClick={toggleTimerPause}
+                    onClick={() => {
+                      audioManager.playSfx('uiClickSecondary');
+                      toggleTimerPause();
+                    }}
                   >
                     {timerPaused ? '▶' : '⏸'}
                   </button>
@@ -228,7 +246,7 @@ export const TopBar: React.FC = () => {
               </span>
             )}
 
-            {mode === 'ONLINE' ? (
+            {mode === 'ONLINE' && (
               <span className="tb-pill">
                 <span className={`conn-dot ${wsConnected ? 'is-online' : 'is-offline'}`} />
                 <span>{onlineCode}</span>
@@ -236,48 +254,58 @@ export const TopBar: React.FC = () => {
                 <EyeIconSvg size={13} />
                 <span>{spectatorCount}</span>
               </span>
-            ) : (
-              <>
-                <select
-                  className="tb-select"
-                  value={viewerMode}
-                  onChange={(e) => setViewerMode(e.target.value as ViewerMode)}
-                  title="Cambiar perspectiva de mano privada"
-                >
-                  <option value="AUTO">Vista: Auto</option>
-                  <option value="SPECTATOR">Vista: Espectador</option>
-                  {view.turn.order.map((pId) => (
-                    <option key={pId} value={pId}>
-                      Vista: {FACTION_ES[view.players[pId]!.faction].name}
-                    </option>
-                  ))}
-                </select>
-
-                <label className="tb-check" title="Cortina de privacidad al cambiar de jugador">
-                  <input
-                    type="checkbox"
-                    checked={privacyCurtainEnabled}
-                    onChange={(e) => setPrivacyCurtainEnabled(e.target.checked)}
-                  />
-                  <span>Priv.</span>
-                </label>
-              </>
             )}
-
-            <AudioSettingsControl variant="topbar" />
 
             <button
               type="button"
-              className="tb-guide-btn"
-              onClick={() => setShowRulesModal(true)}
-              title="Guía rápida y atajos de teclado"
+              className="tb-board-btn"
+              style={{
+                borderColor: FACTION_ES[inspectedFaction ?? activeFaction].color,
+                background: FACTION_ES[inspectedFaction ?? activeFaction].tint,
+              }}
+              onClick={() => {
+                audioManager.playSfx('uiClickSecondary');
+                openFactionBoardModal(inspectedFaction ?? activeFaction);
+              }}
+              title="Ver tablero completo, cartas de líder/personaje y misiones (atajo T)"
             >
               <BookIconSvg size={14} />
-              <span>Guía</span>
+              <span>Ver Dorso</span>
             </button>
 
-            <button type="button" className="tb-exit-btn" onClick={resetToLobby}>
-              Salir
+            <button
+              type="button"
+              className="tb-menu-btn"
+              onClick={() => {
+                audioManager.playSfx('uiClickSecondary');
+                setShowMenuModal(true);
+              }}
+              aria-expanded={showMenuModal}
+              aria-haspopup="dialog"
+              title="Abrir menú de configuración, guía y salida"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <line x1="4" y1="7" x2="20" y2="7" />
+                <line x1="4" y1="12" x2="20" y2="12" />
+                <line x1="4" y1="17" x2="20" y2="17" />
+              </svg>
+              <span>Menú</span>
+              {isSilenced && (
+                <span
+                  className="tb-mute-dot"
+                  title="Audio silenciado (editable dentro de Menú)"
+                />
+              )}
             </button>
           </div>
         </div>
@@ -326,51 +354,7 @@ export const TopBar: React.FC = () => {
         </div>
       </header>
 
-      {showRulesModal && (
-        <div className="modal-backdrop" onClick={() => setShowRulesModal(false)}>
-          <div className="modal-card modal-wide rules-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="box-head" style={{ marginBottom: 12 }}>
-              <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <BookIconSvg size={18} />
-                Guía rápida y atajos de teclado
-              </h3>
-              <button
-                type="button"
-                className="mini-parchment-btn"
-                onClick={() => setShowRulesModal(false)}
-              >
-                Cerrar
-              </button>
-            </div>
-            <div className="rules-grid">
-              <div className="rules-card">
-                <strong>Fases del turno</strong>
-                <p>
-                  Cada jugador resuelve <strong>Amanecer</strong>, <strong>Día</strong> y <strong>Atardecer</strong> en orden. Al cierre de Atardecer se roban cartas y se descarta hasta quedar con máximo 5.
-                </p>
-              </div>
-              <div className="rules-card">
-                <strong>Gobierno y Movimiento</strong>
-                <p>
-                  Gobierna un claro quien tenga más suma de <em>guerreros + edificios</em> (el Nido gana empates). Para moverte necesitás gobernar el origen o el destino.
-                </p>
-              </div>
-              <div className="rules-card">
-                <strong>Combate y Dominación</strong>
-                <p>
-                  El defensor responde con Emboscada antes de tirar dados (0 a 3). Desde 10 PV podés activar Dominación (o Coalición con el Vagabundo en 4 jugadores).
-                </p>
-              </div>
-              <div className="rules-card">
-                <strong>Atajos de teclado</strong>
-                <p>
-                  <code>H</code> Alternar modo Foco · <code>[</code> Plegar tablero izquierdo · <code>]</code> Plegar registro derecho · <code>M</code> Fijar mano · <code>Espacio</code> Saltar banner cinemático · Rueda/Arrastre para zoom y paneo.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <GameMenuModal open={showMenuModal} onClose={() => setShowMenuModal(false)} />
     </>
   );
 };

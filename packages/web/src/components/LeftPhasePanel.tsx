@@ -20,7 +20,17 @@ import {
   RELATIONSHIP_ES,
   SUIT_ES,
 } from '../ui/i18n.js';
-import { BookIconSvg, FactionMeepleSvg, ItemIconSvg, SuitBadgeSvg } from '../ui/icons.js';
+import {
+  BookIconSvg,
+  BuildingGlyphSvg,
+  DeckIconSvg,
+  FactionMeepleSvg,
+  ItemIconSvg,
+  SuitBadgeSvg,
+} from '../ui/icons.js';
+import { TOKEN_SPRITES } from '../ui/sprites.js';
+import { audioManager } from '../ui/audio.js';
+import { hasBlockingBeat } from '../ui/playback.js';
 
 const VB_REL_LEVELS: VagabondRelationship[] = ['INDIFFERENT', 'LEVEL_1', 'LEVEL_2', 'ALLIED'];
 
@@ -29,6 +39,8 @@ export const LeftPhasePanel: React.FC = () => {
   const inspectedFaction = useGameStore((s) => s.inspectedFaction);
   const layoutMode = useGameStore((s) => s.layoutMode);
   const leftCollapsed = useGameStore((s) => s.leftCollapsed);
+  const activeBeat = useGameStore((s) => s.activeBeat);
+  const playbackQueue = useGameStore((s) => s.playbackQueue);
   const toggleLeftPanel = useGameStore((s) => s.toggleLeftPanel);
   const setInspectedFaction = useGameStore((s) => s.setInspectedFaction);
   const openFactionBoardModal = useGameStore((s) => s.openFactionBoardModal);
@@ -40,7 +52,8 @@ export const LeftPhasePanel: React.FC = () => {
   const activeTurnId = view.turn.order[view.turn.activePlayerIndex]!;
   const deciderId = pd?.playerId ?? activeTurnId;
   const activeFaction = view.players[deciderId]!.faction;
-  const isDecreeColChoice = pd?.reason === 'EYRIE_DECREE_COLUMN';
+  const isPlaybackBlocking = hasBlockingBeat(activeBeat, playbackQueue);
+  const isDecreeColChoice = !isPlaybackBlocking && pd?.reason === 'EYRIE_DECREE_COLUMN';
   const shownFaction = isDecreeColChoice ? 'EYRIE' : inspectedFaction ?? activeFaction;
 
   // In FOCUS mode, hide panel unless Eyrie Decree Column picker needs direct clicks
@@ -55,7 +68,10 @@ export const LeftPhasePanel: React.FC = () => {
         <button
           type="button"
           className="rail-expand-btn"
-          onClick={toggleLeftPanel}
+          onClick={() => {
+            audioManager.playSfx('uiClickSecondary');
+            toggleLeftPanel();
+          }}
           title="Expandir tablero de facción ([)"
         >
           ›
@@ -70,6 +86,7 @@ export const LeftPhasePanel: React.FC = () => {
               className={`rail-faction-btn ${isSelected ? 'is-active' : ''}`}
               style={{ borderColor: isSelected ? FACTION_ES[fac].color : undefined }}
               onClick={() => {
+                audioManager.playSfx('uiClickSecondary');
                 setInspectedFaction(fac);
                 toggleLeftPanel();
               }}
@@ -82,7 +99,10 @@ export const LeftPhasePanel: React.FC = () => {
         <button
           type="button"
           className="rail-icon-btn"
-          onClick={() => openFactionBoardModal(shownFaction)}
+          onClick={() => {
+            audioManager.playSfx('uiClickSecondary');
+            openFactionBoardModal(shownFaction);
+          }}
           title={`Ver tablero físico completo de ${FACTION_ES[shownFaction].name}`}
           aria-label="Ver Tablero"
         >
@@ -116,7 +136,10 @@ export const LeftPhasePanel: React.FC = () => {
             <button
               type="button"
               className="mini-parchment-btn"
-              onClick={() => setInspectedFaction(null)}
+              onClick={() => {
+                audioManager.playSfx('uiClickSecondary');
+                setInspectedFaction(null);
+              }}
               title="Volver a seguir al jugador activo"
             >
               Activo
@@ -125,7 +148,10 @@ export const LeftPhasePanel: React.FC = () => {
           <button
             type="button"
             className="icon-tool-btn"
-            onClick={toggleLeftPanel}
+            onClick={() => {
+              audioManager.playSfx('uiClickSecondary');
+              toggleLeftPanel();
+            }}
             title="Plegar tablero ([)"
             aria-label="Plegar tablero"
           >
@@ -138,7 +164,10 @@ export const LeftPhasePanel: React.FC = () => {
         type="button"
         className="drawer-open-board-btn"
         style={{ borderColor: FACTION_ES[shownFaction].color }}
-        onClick={() => openFactionBoardModal(shownFaction)}
+        onClick={() => {
+          audioManager.playSfx('uiClickSecondary');
+          openFactionBoardModal(shownFaction);
+        }}
         title="Abrir tablero de cartón completo (anverso y reverso con animación 3D)"
       >
         <BookIconSvg size={14} />
@@ -153,26 +182,64 @@ export const LeftPhasePanel: React.FC = () => {
               <span className="stat-pill">
                 Guerreros: <strong>{view.factions.marquise.warriorSupply}</strong>/25
               </span>
-              <span className="stat-pill">
-                Madera: <strong>{view.factions.marquise.woodSupply}</strong>/8
+              <span className="stat-pill track-next-cost">
+                <img src={TOKEN_SPRITES.wood} width={14} height={14} className="sprite-img" alt="" />
+                <span>
+                  Madera: <strong>{view.factions.marquise.woodSupply}</strong>/8
+                </span>
               </span>
-              <span className="stat-pill">
-                Fortaleza: <strong>{view.factions.marquise.keepDestroyed ? 'Caída' : 'Activa'}</strong>
+              <span className="stat-pill track-next-cost">
+                <img src={TOKEN_SPRITES.keep} width={14} height={14} className="sprite-img" alt="" />
+                <span>
+                  Fortaleza: <strong>{view.factions.marquise.keepDestroyed ? 'Caída' : 'Activa'}</strong>
+                </span>
               </span>
             </div>
 
             {(
               [
-                { label: 'Aserraderos', built: mqBuiltSawmills, key: 'sawmillVp' },
-                { label: 'Talleres', built: mqBuiltWorkshops, key: 'workshopVp' },
-                { label: 'Reclutadores', built: mqBuiltRecruiters, key: 'recruiterVp' },
+                {
+                  label: 'Aserraderos',
+                  buildingType: 'MARQUISE_SAWMILL',
+                  built: mqBuiltSawmills,
+                  key: 'sawmillVp',
+                },
+                {
+                  label: 'Talleres',
+                  buildingType: 'MARQUISE_WORKSHOP',
+                  built: mqBuiltWorkshops,
+                  key: 'workshopVp',
+                },
+                {
+                  label: 'Reclutadores',
+                  buildingType: 'MARQUISE_RECRUITER',
+                  built: mqBuiltRecruiters,
+                  key: 'recruiterVp',
+                },
               ] as const
             ).map((row) => (
               <div key={row.label} className="track-block">
                 <div className="track-label">
-                  <span>{row.label}</span>
-                  <span className="muted-note">
-                    Próx: {row.built < 6 ? `${MARQUISE_BUILDING_TRACK[row.built]!.woodCost}🪵` : 'Máx'}
+                  <span className="track-label-title">
+                    <BuildingGlyphSvg type={row.buildingType} size={16} />
+                    <span>{row.label}</span>
+                  </span>
+                  <span className="muted-note track-next-cost">
+                    <span>Próx:</span>
+                    {row.built < 6 ? (
+                      <>
+                        <strong>{MARQUISE_BUILDING_TRACK[row.built]!.woodCost}</strong>
+                        <img
+                          src={TOKEN_SPRITES.wood}
+                          width={13}
+                          height={13}
+                          className="sprite-img"
+                          alt="Madera"
+                        />
+                      </>
+                    ) : (
+                      <strong>Máx</strong>
+                    )}
                   </span>
                 </div>
                 <div className="track-cells-6">
@@ -187,7 +254,16 @@ export const LeftPhasePanel: React.FC = () => {
                           row.label === 'Reclutadores' && col.recruiterDrawBonus > 0 ? ', +1 robo' : ''
                         }`}
                       >
-                        <span className="tc-top">{col.woodCost}🪵</span>
+                        <span className="tc-top">
+                          <span>{col.woodCost}</span>
+                          <img
+                            src={TOKEN_SPRITES.wood}
+                            width={12}
+                            height={12}
+                            className="sprite-img"
+                            alt=""
+                          />
+                        </span>
                         <span className="tc-bot">+{col[row.key]}</span>
                       </div>
                     );
@@ -233,7 +309,11 @@ export const LeftPhasePanel: React.FC = () => {
                       }`}
                     >
                       <span className="tc-top">+{slot.vp}</span>
-                      {slot.drawBonus > 0 && <span className="tc-bot">+1🃏</span>}
+                      {slot.drawBonus > 0 && (
+                        <span className="tc-bot">
+                          +1 <DeckIconSvg size={11} />
+                        </span>
+                      )}
                     </div>
                   );
                 })}
@@ -279,7 +359,10 @@ export const LeftPhasePanel: React.FC = () => {
                       key={col}
                       type="button"
                       className="decree-mini-col is-target"
-                      onClick={() => submitDecision({ kind: 'CHOOSE_OPTION', optionId: col })}
+                      onClick={() => {
+                        audioManager.playSfx('uiClickPrimary');
+                        submitDecision({ kind: 'CHOOSE_OPTION', optionId: col });
+                      }}
                     >
                       {content}
                     </button>
@@ -325,7 +408,10 @@ export const LeftPhasePanel: React.FC = () => {
                       className={`track-cell ${isPlaced ? 'is-built-alliance' : ''}`}
                       title={`Simpatía #${slot.index}: costo ${slot.supporterCost} Partidario(s), +${slot.vp} PV`}
                     >
-                      <span className="tc-top">{slot.supporterCost}🃏</span>
+                      <span className="tc-top">
+                        <span>{slot.supporterCost}</span>
+                        <DeckIconSvg size={11} />
+                      </span>
                       <span className="tc-bot">+{slot.vp}</span>
                     </div>
                   );

@@ -12,7 +12,7 @@ import {
 } from '@root/engine';
 import { useGameStore } from '../store.js';
 import autumnBgUrl from '../ui/autumn-bg.webp';
-import marcoTableroUrl from '../ui/marcotablero.webp';
+import marcoFrameUrl from '../ui/marcotablero-frame.webp';
 import {
   clearingNum,
   describeForestCompactEs,
@@ -21,11 +21,11 @@ import {
   ITEM_ES,
   SUIT_ES,
 } from '../ui/i18n.js';
-import { CrownIconSvg, DeckIconSvg, DiscardIconSvg, ItemIconSvg } from '../ui/icons.js';
+import { ItemIconSvg } from '../ui/icons.js';
 import {
   AUTUMN_CLEARING_COORDS,
   AUTUMN_FOREST_COORDS,
-  AUTUMN_FOREST_POLYGONS,
+  AUTUMN_FOREST_PATHS,
   AUTUMN_VIEWBOX,
   BoardBuildingSvg,
   BoardMeepleBadgeSvg,
@@ -35,7 +35,8 @@ import {
   MapSvgDefs,
 } from '../ui/mapSprites.js';
 import { TOKEN_SPRITES } from '../ui/sprites.js';
-import { TabletopOverlays } from './TabletopOverlays.js';
+import { audioManager } from '../ui/audio.js';
+import { hasBlockingBeat } from '../ui/playback.js';
 
 const SUPPLY_ITEM_TYPES: ItemType[] = [
   'BOOT',
@@ -81,13 +82,13 @@ export const AutumnBoardSvg: React.FC = () => {
   const view = useGameStore((s) => s.view);
   const legalInputs = useGameStore((s) => s.legalInputs);
   const activeBeat = useGameStore((s) => s.activeBeat);
+  const playbackQueue = useGameStore((s) => s.playbackQueue);
   const floatingDeltas = useGameStore((s) => s.floatingDeltas);
   const lastActionFocus = useGameStore((s) => s.lastActionFocus);
   const highlightedClearingId = useGameStore((s) => s.highlightedClearingId);
   const hoveredLocationId = useGameStore((s) => s.hoveredLocationId);
   const animationSpeed = useGameStore((s) => s.animationSpeed);
   const submitDecision = useGameStore((s) => s.submitDecision);
-  const setShowDiscardModal = useGameStore((s) => s.setShowDiscardModal);
 
   const [moveFrom, setMoveFrom] = useState<LocationId | null>(null);
   const [hoveredForest, setHoveredForest] = useState<ForestId | null>(null);
@@ -100,6 +101,10 @@ export const AutumnBoardSvg: React.FC = () => {
     pan: { x: 0, y: 0 },
   });
   const [isDragging, setIsDragging] = useState(false);
+  const [isSmoothCam, setIsSmoothCam] = useState(false);
+  const smoothTimerRef = useRef<number | null>(null);
+  const wheelRafRef = useRef<number | null>(null);
+  const pendingWheelRef = useRef<{ delta: number; dx: number; dy: number } | null>(null);
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchDistRef = useRef<number | null>(null);
   const dragRef = useRef<{
@@ -111,16 +116,28 @@ export const AutumnBoardSvg: React.FC = () => {
     origY: number;
   }>({ active: false, moved: false, startX: 0, startY: 0, origX: 0, origY: 0 });
 
-  const getMinZoom = () => {
-    const stage = stageRef.current;
-    const frame = frameRef.current;
-    if (!stage || !frame || frame.offsetWidth === 0 || frame.offsetHeight === 0) return 0.85;
-    return Math.max(
-      0.75,
-      stage.clientWidth / frame.offsetWidth,
-      stage.clientHeight / frame.offsetHeight,
-    );
+  const triggerSmoothCam = () => {
+    setIsSmoothCam(true);
+    if (smoothTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(smoothTimerRef.current);
+    }
+    if (typeof window !== 'undefined') {
+      smoothTimerRef.current = window.setTimeout(() => {
+        setIsSmoothCam(false);
+        smoothTimerRef.current = null;
+      }, 240);
+    }
   };
+
+  const cancelSmoothCam = () => {
+    if (smoothTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(smoothTimerRef.current);
+      smoothTimerRef.current = null;
+    }
+    setIsSmoothCam(false);
+  };
+
+  const getMinZoom = () => 1;
 
   const clampPan = (nextPan: { x: number; y: number }, nextZoom: number) => {
     const stage = stageRef.current;
@@ -139,25 +156,46 @@ export const AutumnBoardSvg: React.FC = () => {
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      cancelSmoothCam();
       const rect = el.getBoundingClientRect();
       const dx = e.clientX - (rect.left + rect.width / 2);
       const dy = e.clientY - (rect.top + rect.height / 2);
-      const rawStep = e.ctrlKey ? -e.deltaY * 0.008 : e.deltaY < 0 ? 0.16 : -0.16;
+      const rawStep = e.ctrlKey ? -e.deltaY * 0.008 : e.deltaY < 0 ? 0.14 : -0.14;
 
-      setCam((prev) => {
-        const minZ = getMinZoom();
-        const nextZoom = Math.min(2.6, Math.max(minZ, Number((prev.zoom + rawStep).toFixed(2))));
-        if (nextZoom === prev.zoom) return prev;
-        const scaleRatio = nextZoom / prev.zoom;
-        const nextPan = clampPan(
-          {
-            x: dx - (dx - prev.pan.x) * scaleRatio,
-            y: dy - (dy - prev.pan.y) * scaleRatio,
-          },
-          nextZoom,
-        );
-        return { zoom: nextZoom, pan: nextPan };
-      });
+      if (pendingWheelRef.current) {
+        pendingWheelRef.current.delta += rawStep;
+        pendingWheelRef.current.dx = dx;
+        pendingWheelRef.current.dy = dy;
+      } else {
+        pendingWheelRef.current = { delta: rawStep, dx, dy };
+      }
+
+      if (wheelRafRef.current === null && typeof requestAnimationFrame !== 'undefined') {
+        wheelRafRef.current = requestAnimationFrame(() => {
+          wheelRafRef.current = null;
+          const pending = pendingWheelRef.current;
+          pendingWheelRef.current = null;
+          if (!pending) return;
+
+          setCam((prev) => {
+            const minZ = getMinZoom();
+            const nextZoom = Math.min(
+              2.6,
+              Math.max(minZ, Number((prev.zoom + pending.delta).toFixed(2))),
+            );
+            if (nextZoom === prev.zoom) return prev;
+            const scaleRatio = nextZoom / prev.zoom;
+            const nextPan = clampPan(
+              {
+                x: pending.dx - (pending.dx - prev.pan.x) * scaleRatio,
+                y: pending.dy - (pending.dy - prev.pan.y) * scaleRatio,
+              },
+              nextZoom,
+            );
+            return { zoom: nextZoom, pan: nextPan };
+          });
+        });
+      }
     };
     const onResize = () => {
       setCam((prev) => {
@@ -166,11 +204,20 @@ export const AutumnBoardSvg: React.FC = () => {
         return { zoom: nextZoom, pan: clampPan(prev.pan, nextZoom) };
       });
     };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    ro?.observe(el);
     el.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('resize', onResize);
     return () => {
+      ro?.disconnect();
       el.removeEventListener('wheel', onWheel);
       window.removeEventListener('resize', onResize);
+      if (wheelRafRef.current !== null && typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(wheelRafRef.current);
+      }
+      if (smoothTimerRef.current !== null) {
+        window.clearTimeout(smoothTimerRef.current);
+      }
     };
   }, []);
 
@@ -197,10 +244,11 @@ export const AutumnBoardSvg: React.FC = () => {
 
   const clickableLocations = new Set<LocationId>();
   const locationToOption = new Map<LocationId, string>();
+  const isPlaybackBlocking = hasBlockingBeat(activeBeat, playbackQueue);
 
-  if (legalInputs?.kind === 'CHOOSE_LOCATION') {
+  if (!isPlaybackBlocking && legalInputs?.kind === 'CHOOSE_LOCATION') {
     for (const loc of legalInputs.locationIds) clickableLocations.add(loc);
-  } else if (legalInputs?.kind === 'CHOOSE_OPTION') {
+  } else if (!isPlaybackBlocking && legalInputs?.kind === 'CHOOSE_OPTION') {
     for (const optId of legalInputs.optionIds) {
       if (optId.startsWith('REVOLT:') || optId.startsWith('SPREAD:')) {
         const loc = optId.split(':')[1] as LocationId;
@@ -214,7 +262,7 @@ export const AutumnBoardSvg: React.FC = () => {
         locationToOption.set(optId as LocationId, optId);
       }
     }
-  } else if (legalInputs?.kind === 'CHOOSE_MOVE') {
+  } else if (!isPlaybackBlocking && legalInputs?.kind === 'CHOOSE_MOVE') {
     if (!moveFrom) {
       for (const m of legalInputs.allowedMoves) clickableLocations.add(m.from);
     } else {
@@ -226,8 +274,10 @@ export const AutumnBoardSvg: React.FC = () => {
   }
 
   const handleLocationClick = (loc: LocationId) => {
+    if (isPlaybackBlocking) return;
     if (dragRef.current.moved) return;
     if (!clickableLocations.has(loc) || !legalInputs) return;
+    audioManager.playSfx('uiClickPrimary');
     if (legalInputs.kind === 'CHOOSE_LOCATION') {
       submitDecision({ kind: 'CHOOSE_LOCATION', locationId: loc });
       return;
@@ -294,6 +344,7 @@ export const AutumnBoardSvg: React.FC = () => {
     }
 
     if (pointersRef.current.size === 2 && stageRef.current) {
+      cancelSmoothCam();
       const [p1, p2] = [...pointersRef.current.values()];
       const dist = Math.hypot(p2!.x - p1!.x, p2!.y - p1!.y);
       const prevDist = pinchDistRef.current;
@@ -330,6 +381,7 @@ export const AutumnBoardSvg: React.FC = () => {
       setIsDragging(true);
     }
     if (dragRef.current.moved) {
+      cancelSmoothCam();
       const nextPan = clampPan(
         {
           x: dragRef.current.origX + dx,
@@ -354,10 +406,12 @@ export const AutumnBoardSvg: React.FC = () => {
   };
 
   const resetView = () => {
+    triggerSmoothCam();
     setCam({ zoom: 1, pan: { x: 0, y: 0 } });
   };
 
   const adjustZoom = (delta: number) => {
+    triggerSmoothCam();
     setCam((prev) => {
       const minZ = getMinZoom();
       const nextZoom = Math.min(2.6, Math.max(minZ, Number((prev.zoom + delta).toFixed(2))));
@@ -375,7 +429,7 @@ export const AutumnBoardSvg: React.FC = () => {
   };
 
   const deltaOffsets = new Map<ClearingId, number>();
-  const moveDurSec = animationSpeed === '2x' ? 0.28 : 0.56;
+  const moveDurSec = animationSpeed === '2x' ? 0.36 : 0.72;
   const isDefaultCam = cam.zoom === 1 && cam.pan.x === 0 && cam.pan.y === 0;
 
   return (
@@ -409,28 +463,6 @@ export const AutumnBoardSvg: React.FC = () => {
             </span>
           ))}
         </div>
-        <div className="supply-divider" />
-        <span className="supply-pill" title="Cartas restantes en el mazo de robo">
-          <DeckIconSvg size={15} />
-          <span>Mazo:</span>
-          <strong>{view.zones.drawPileCount}</strong>
-        </span>
-        <button
-          type="button"
-          className="supply-discard-btn"
-          onClick={() => setShowDiscardModal(true)}
-          title="Ver pila de descarte y dominaciones disponibles"
-        >
-          <DiscardIconSvg size={15} />
-          <span>Descarte:</span>
-          <strong>{view.zones.discardPile.length}</strong>
-          {view.zones.availableDominance.length > 0 && (
-            <span className="supply-dom-badge">
-              <CrownIconSvg size={13} />
-              {view.zones.availableDominance.length}
-            </span>
-          )}
-        </button>
       </div>
 
       {/* Subtle Bottom-Right Zoom & Center Screen HUD Pill */}
@@ -444,7 +476,10 @@ export const AutumnBoardSvg: React.FC = () => {
         <button
           type="button"
           className="zoom-hud-btn"
-          onClick={() => adjustZoom(-0.2)}
+          onClick={() => {
+            audioManager.playSfx('uiClickSecondary');
+            adjustZoom(-0.2);
+          }}
           title="Alejar zoom"
           aria-label="Alejar zoom"
         >
@@ -456,7 +491,10 @@ export const AutumnBoardSvg: React.FC = () => {
         <button
           type="button"
           className="zoom-hud-btn"
-          onClick={() => adjustZoom(0.2)}
+          onClick={() => {
+            audioManager.playSfx('uiClickSecondary');
+            adjustZoom(0.2);
+          }}
           title="Acercar zoom"
           aria-label="Acercar zoom"
         >
@@ -466,7 +504,10 @@ export const AutumnBoardSvg: React.FC = () => {
         <button
           type="button"
           className={`zoom-hud-center-btn ${!isDefaultCam ? 'is-active' : ''}`}
-          onClick={resetView}
+          onClick={() => {
+            audioManager.playSfx('uiClickSecondary');
+            resetView();
+          }}
           title="Centrar y ajustar el tablero en pantalla (o doble clic en el mapa)"
           aria-label="Centrar pantalla"
         >
@@ -494,9 +535,11 @@ export const AutumnBoardSvg: React.FC = () => {
 
       {/* Zoom/Pan Viewport Transform Wrapper + Framed Wooden Tabletop */}
       <div
-        className={`map-pan-canvas ${isDragging ? 'is-dragging' : ''}`}
+        className={`map-pan-canvas ${isDragging ? 'is-dragging' : ''} ${
+          isSmoothCam ? 'is-smooth-cam' : ''
+        }`}
         style={{
-          transform: `translate(${cam.pan.x}px, ${cam.pan.y}px) scale(${cam.zoom})`,
+          transform: `translate3d(${cam.pan.x.toFixed(1)}px, ${cam.pan.y.toFixed(1)}px, 0) scale(${cam.zoom})`,
         }}
       >
         <div ref={frameRef} className="board-table-frame">
@@ -572,7 +615,7 @@ export const AutumnBoardSvg: React.FC = () => {
               />
 
           {/* Legal Move Route Preview Overlay */}
-          {legalInputs?.kind === 'CHOOSE_MOVE' && (
+          {!isPlaybackBlocking && legalInputs?.kind === 'CHOOSE_MOVE' && (
             <g pointerEvents="none">
               {legalInputs.allowedMoves
                 .filter((m) => (!moveFrom ? true : m.from === moveFrom))
@@ -626,21 +669,23 @@ export const AutumnBoardSvg: React.FC = () => {
             return (
               <g key={fId}>
                 {isHighlighted && (
-                  <polygon
-                    points={AUTUMN_FOREST_POLYGONS[fId]}
+                  <path
+                    d={AUTUMN_FOREST_PATHS[fId]}
                     fill={isHovered ? '#fef08a' : '#fde047'}
-                    fillOpacity={isHovered ? 0.42 : isDimmedChoice ? 0.08 : 0.16}
+                    fillOpacity={isHovered ? 0.36 : isDimmedChoice ? 0.06 : 0.14}
                     stroke={isOptionHovered ? '#f59e0b' : '#facc15'}
                     strokeOpacity={isDimmedChoice && !isHovered ? 0.4 : 1}
-                    strokeWidth={isHovered ? 6 : 3}
-                    strokeDasharray={isOptionHovered ? undefined : '10 6'}
+                    strokeWidth={isHovered ? 5 : 3}
+                    strokeDasharray={isOptionHovered ? undefined : '9 6'}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
                     style={{ cursor: 'pointer', transition: 'fill-opacity 0.15s ease, stroke-opacity 0.15s ease' }}
                     onMouseEnter={() => setHoveredForest(fId)}
                     onMouseLeave={() => setHoveredForest(null)}
                     onClick={() => handleLocationClick(fId)}
                   >
                     <title>{forestName}</title>
-                  </polygon>
+                  </path>
                 )}
 
                 {isHighlighted && (
@@ -859,14 +904,7 @@ export const AutumnBoardSvg: React.FC = () => {
 
                 {/* Warriors & Vagabond Badges (with Multi-Unit Squad Sprites) */}
                 <g transform="translate(0, 11)">
-                  {warriorEntries.length === 0 && !hasVagabond ? (
-                    <g>
-                      <title>Sin guerreros ni peones en este claro</title>
-                      <text textAnchor="middle" y="5" fill="#6e5c44" fontSize="13" fontStyle="italic" fontWeight="600">
-                        Despejado
-                      </text>
-                    </g>
-                  ) : (() => {
+                  {warriorEntries.length === 0 && !hasVagabond ? null : (() => {
                     const totalGroups = warriorEntries.length + (hasVagabond ? 1 : 0);
                     const step = totalGroups >= 3 ? 58 : 74;
                     const groupScale = totalGroups >= 3 ? 0.82 : totalGroups === 2 ? 0.92 : 1;
@@ -963,7 +1001,7 @@ export const AutumnBoardSvg: React.FC = () => {
               deltaOffsets.set(delta.clearingId, stackIdx + 1);
               const yPos = coords.y - 64 - stackIdx * 30;
               const delaySec = (animationSpeed === '2x' ? 0.022 : 0.045) * delta.staggerIndex;
-              const durSec = animationSpeed === '2x' ? 0.4 : 0.78;
+              const durSec = animationSpeed === '2x' ? 0.5 : 1.0;
               return (
                 <g key={delta.id} transform={`translate(${coords.x}, ${yPos})`}>
                   <motion.g
@@ -999,18 +1037,16 @@ export const AutumnBoardSvg: React.FC = () => {
             </svg>
           </div>
           <img
-            src={marcoTableroUrl}
+            src={marcoFrameUrl}
             alt=""
             className="board-frame-overlay"
             draggable={false}
+            decoding="async"
           />
         </div>
       </div>
 
-      {/* Motion T1 Cinematic / T2 Card / T3 Battle Overlays */}
-      <TabletopOverlays />
-
-      {legalInputs?.kind === 'CHOOSE_MOVE' && (
+      {!isPlaybackBlocking && legalInputs?.kind === 'CHOOSE_MOVE' && (
         <div className="map-hint-toast">
           {moveFrom
             ? `Origen: ${

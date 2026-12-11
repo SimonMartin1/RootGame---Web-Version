@@ -28,24 +28,24 @@ export const AUTUMN_CLEARING_COORDS: Record<ClearingId, { x: number; y: number }
 };
 
 export const AUTUMN_FOREST_COORDS: Record<ForestId, { x: number; y: number }> = {
-  F1: { x: 500, y: 225 },
-  F2: { x: 356, y: 400 },
-  F3: { x: 273, y: 631 },
-  F4: { x: 685, y: 669 },
-  F5: { x: 1035, y: 794 },
-  F6: { x: 1181, y: 650 },
-  F7: { x: 906, y: 294 },
+  F1: { x: 925, y: 278 },
+  F2: { x: 368, y: 382 },
+  F3: { x: 254, y: 632 },
+  F4: { x: 648, y: 718 },
+  F5: { x: 998, y: 742 },
+  F6: { x: 1138, y: 650 },
+  F7: { x: 702, y: 468 },
 };
 
-// Polygons tracing the 7 woodland glades surrounded by clearings in 1500x1000 artwork
-export const AUTUMN_FOREST_POLYGONS: Record<ForestId, string> = {
-  F1: '295,155 730,130 575,305 330,270',
-  F2: '240,255 540,330 435,500 225,415',
-  F3: '185,515 395,585 245,755 135,660',
-  F4: '485,635 840,545 805,745 565,815',
-  F5: '910,735 1135,655 1170,830 925,830',
-  F6: '1045,515 1280,535 1210,775 1035,685',
-  F7: '710,275 1205,215 1255,445 965,430 695,355',
+// Closed SVG paths tracing the 7 woodland pockets cleanly between dirt roads on autumn-bg.webp (1500x1000)
+export const AUTUMN_FOREST_PATHS: Record<ForestId, string> = {
+  F1: 'M 305 170 L 580 155 L 705 148 L 718 200 L 580 232 L 325 235 Z M 748 252 L 875 215 L 922 168 L 1165 218 L 1160 265 L 1018 400 L 942 365 L 775 318 Z',
+  F2: 'M 218 258 L 322 246 L 485 268 L 535 378 L 495 478 L 405 512 L 245 458 L 198 370 Z',
+  F3: 'M 176 538 L 372 580 L 352 632 L 240 732 L 178 730 Z',
+  F4: 'M 582 608 L 845 552 L 820 652 L 762 718 L 738 764 L 620 808 L 560 792 L 512 688 Z M 275 765 L 415 660 L 482 695 L 492 795 L 425 878 L 285 848 Z',
+  F5: 'M 915 602 L 962 590 L 1112 820 L 1096 854 L 958 804 L 916 700 Z',
+  F6: 'M 1042 560 L 1228 575 L 1255 628 L 1192 762 L 1152 768 L 1022 594 Z',
+  F7: 'M 538 518 L 602 414 L 732 372 L 860 440 L 845 504 L 568 548 Z M 1068 456 L 1220 318 L 1272 332 L 1292 456 L 1246 496 L 1072 488 Z',
 };
 
 export const MapSvgDefs: React.FC = () => (
@@ -101,11 +101,26 @@ export const BoardBuildingSvg: React.FC<{
     return (
       <g>
         <title>Espacio de construcción libre</title>
-        <image
-          href={TOKEN_SPRITES.slotEmpty}
-          width="42"
-          height="42"
-          preserveAspectRatio="xMidYMid meet"
+        <rect
+          x="1.5"
+          y="1.5"
+          width="39"
+          height="39"
+          rx="6"
+          fill="rgba(244, 232, 193, 0.85)"
+          stroke="#4a3219"
+          strokeWidth="2.4"
+        />
+        <rect
+          x="5.5"
+          y="5.5"
+          width="31"
+          height="31"
+          rx="4"
+          fill="none"
+          stroke="#8c6c43"
+          strokeWidth="1.2"
+          strokeDasharray="3 3"
         />
       </g>
     );

@@ -6,9 +6,11 @@ import {
   getCardDef,
   MARQUISE_BUILDING_TRACK,
   VAGABOND_CHARACTERS,
+  type CardId,
   type EyrieDecreeColumn,
   type EyrieLeaderId,
   type FactionId,
+  type QuestId,
   type Suit,
   type VagabondCharacterId,
   type VagabondRelationship,
@@ -21,6 +23,7 @@ import {
   FACTION_ES,
   ITEM_ES,
   LEADER_ES,
+  RELATIONSHIP_ES,
   SUIT_ES,
 } from '../ui/i18n.js';
 import {
@@ -33,6 +36,22 @@ import {
 } from '../ui/icons.js';
 import { TOKEN_SPRITES } from '../ui/sprites.js';
 import { audioManager } from '../ui/audio.js';
+import { FactionCard } from './FactionCard.js';
+import { RootCard } from './RootCard.js';
+
+const ALL_EYRIE_LEADERS: readonly EyrieLeaderId[] = [
+  'BUILDER',
+  'CHARISMATIC',
+  'COMMANDER',
+  'DESPOT',
+];
+
+type InspectedBoardCard =
+  | { kind: 'DECK'; cardId: CardId }
+  | { kind: 'LEADER'; leaderId: EyrieLeaderId; status?: 'ACTIVE' | 'AVAILABLE' | 'USED' }
+  | { kind: 'VIZIER' }
+  | { kind: 'CHARACTER'; characterId: VagabondCharacterId }
+  | { kind: 'QUEST'; questId: QuestId };
 
 const LEADER_ABILITY_ES: Record<EyrieLeaderId, { viziers: string; rule: string }> = {
   BUILDER: {
@@ -183,9 +202,11 @@ export const FactionBoardModal: React.FC = () => {
   const closeFactionBoardModal = useGameStore((s) => s.closeFactionBoardModal);
 
   const [isFlipped, setIsFlipped] = useState(false);
+  const [inspectedBoardCard, setInspectedBoardCard] = useState<InspectedBoardCard | null>(null);
 
   useEffect(() => {
     setIsFlipped(false);
+    setInspectedBoardCard(null);
   }, [factionBoardModal]);
 
   useEffect(() => {
@@ -198,7 +219,8 @@ export const FactionBoardModal: React.FC = () => {
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        closeFactionBoardModal();
+        if (inspectedBoardCard) setInspectedBoardCard(null);
+        else closeFactionBoardModal();
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         audioManager.playSfx('cardFlip');
@@ -207,7 +229,7 @@ export const FactionBoardModal: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [factionBoardModal, closeFactionBoardModal]);
+  }, [factionBoardModal, inspectedBoardCard, closeFactionBoardModal]);
 
   if (!view || !factionBoardModal) return null;
 
@@ -216,21 +238,44 @@ export const FactionBoardModal: React.FC = () => {
   const player = Object.values(view.players).find((p) => p.faction === faction) ?? null;
   const back = BACK_DATA[faction];
 
+  const openBoardCard = (card: InspectedBoardCard) => {
+    audioManager.playSfx('cardFlip');
+    setInspectedBoardCard(card);
+  };
+
   const renderCraftedBox = () => (
     <div className="fbm-crafted-box">
-      <div className="fbm-mini-title">Objetos Fabricados</div>
+      <div className="fbm-mini-title">Objetos y Cartas en Juego</div>
       <div className="fbm-crafted-row">
-        {player && player.craftedItems.length > 0 ? (
-          player.craftedItems.map((iId) => {
-            const t = view.zones.items[iId]?.type;
-            return (
-              <span key={iId} className="fbm-item-token" title={t ? ITEM_ES[t] : iId}>
-                {t && <ItemIconSvg type={t} size={18} />}
-              </span>
-            );
-          })
+        {player && (player.craftedItems.length > 0 || player.craftedCards.length > 0) ? (
+          <>
+            {player.craftedItems.map((iId) => {
+              const t = view.zones.items[iId]?.type;
+              return (
+                <span key={iId} className="fbm-item-token" title={t ? ITEM_ES[t] : iId}>
+                  {t && <ItemIconSvg type={t} size={18} />}
+                </span>
+              );
+            })}
+            {player.craftedCards.map((cId) => {
+              const suit = getCardDef(cId).suit;
+              return (
+                <button
+                  key={cId}
+                  type="button"
+                  className="fbm-crafted-card-chip"
+                  style={{ borderColor: SUIT_ES[suit].color, background: SUIT_ES[suit].bg }}
+                  onClick={() => openBoardCard({ kind: 'DECK', cardId: cId })}
+                  title={`${cardNameEs(cId)} — Clic para ampliar carta`}
+                >
+                  <SuitBadgeSvg suit={suit} size={12} />
+                  <span>{cardNameEs(cId)}</span>
+                </button>
+              );
+            })}
+          </>
         ) : (
-          <span className="fbm-muted-tiny">El Vagabundo puede darte cartas para tomar estos objetos.</span>
+          <span className="fbm-muted-tiny">Sin objetos ni cartas persistentes fabricadas todavía.</span>
         )}
       </div>
     </div>
@@ -244,7 +289,10 @@ export const FactionBoardModal: React.FC = () => {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        onClick={closeFactionBoardModal}
+        onClick={() => {
+          audioManager.playSfx('uiClickSecondary');
+          closeFactionBoardModal();
+        }}
       >
         <motion.div
           className="fbm-shell"
@@ -272,7 +320,10 @@ export const FactionBoardModal: React.FC = () => {
                       borderColor: isActive ? FACTION_ES[fac].color : undefined,
                       background: isActive ? FACTION_ES[fac].tint : undefined,
                     }}
-                    onClick={() => openFactionBoardModal(fac)}
+                    onClick={() => {
+                      audioManager.playSfx('uiClickPrimary');
+                      openFactionBoardModal(fac);
+                    }}
                   >
                     <FactionMeepleSvg faction={fac} size={18} />
                     <span>{FACTION_ES[fac].short}</span>
@@ -315,7 +366,10 @@ export const FactionBoardModal: React.FC = () => {
               <button
                 type="button"
                 className="parchment-btn"
-                onClick={closeFactionBoardModal}
+                onClick={() => {
+                  audioManager.playSfx('uiClickSecondary');
+                  closeFactionBoardModal();
+                }}
                 title="Cerrar (Esc)"
               >
                 Cerrar
@@ -348,7 +402,7 @@ export const FactionBoardModal: React.FC = () => {
                     <div className="fbm-board-grid fbm-marquise">
                       <div className="fbm-header-card">
                         <div className="fbm-title-banner">
-                          <FactionCrestImg faction="MARQUISE" height={54} />
+                          <FactionCrestImg faction="MARQUISE" height={64} />
                           <div>
                             <h2 className="fbm-board-title">El Marquesado Gatuno</h2>
                             <p className="fbm-lore">
@@ -440,12 +494,14 @@ export const FactionBoardModal: React.FC = () => {
                                           <div className="fbm-slot-reward">
                                             <span className="fbm-laurel">+{col[row.key]}</span>
                                             {row.label === 'Reclutadores' && col.recruiterDrawBonus > 0 && (
-                                              <span className="fbm-draw-pip">+1🃏</span>
+                                              <span className="fbm-draw-pip">
+                                                +1 <DeckIconSvg size={12} />
+                                              </span>
                                             )}
                                           </div>
                                         ) : (
                                           <div className="fbm-slot-piece" title={`${row.label} disponible en tablero`}>
-                                            <BuildingGlyphSvg type={row.type} size={28} />
+                                            <BuildingGlyphSvg type={row.type} size={32} />
                                           </div>
                                         )}
                                       </div>
@@ -495,20 +551,30 @@ export const FactionBoardModal: React.FC = () => {
                                       const suit: Suit =
                                         entry.kind === 'VIZIER' ? 'BIRD' : getCardDef(entry.cardId).suit;
                                       return (
-                                        <span
+                                        <button
                                           key={entry.entryId}
-                                          className={`fbm-decree-pip ${entry.kind === 'VIZIER' ? 'is-vizier' : ''}`}
+                                          type="button"
+                                          className={`fbm-decree-pip is-clickable ${
+                                            entry.kind === 'VIZIER' ? 'is-vizier' : ''
+                                          }`}
+                                          onClick={() =>
+                                            openBoardCard(
+                                              entry.kind === 'VIZIER'
+                                                ? { kind: 'VIZIER' }
+                                                : { kind: 'DECK', cardId: entry.cardId },
+                                            )
+                                          }
                                           title={
                                             entry.kind === 'VIZIER'
-                                              ? 'Visir Leal (Pájaro)'
-                                              : cardNameEs(entry.cardId)
+                                              ? 'Visir Leal (Pájaro) — Clic para ver carta'
+                                              : `${cardNameEs(entry.cardId)} — Clic para ver carta`
                                           }
                                         >
                                           <SuitBadgeSvg suit={suit} size={15} />
                                           <span>
                                             {entry.kind === 'VIZIER' ? 'Visir' : cardNameEs(entry.cardId)}
                                           </span>
-                                        </span>
+                                        </button>
                                       );
                                     })
                                   )}
@@ -521,7 +587,7 @@ export const FactionBoardModal: React.FC = () => {
 
                       <div className="fbm-header-card">
                         <div className="fbm-title-banner">
-                          <FactionCrestImg faction="EYRIE" height={50} />
+                          <FactionCrestImg faction="EYRIE" height={60} />
                           <div>
                             <h2 className="fbm-board-title">El Nido de Águilas</h2>
                             <p className="fbm-lore">Tras caer en desgracia, reclamás el bosque que es tuyo por derecho.</p>
@@ -576,11 +642,15 @@ export const FactionBoardModal: React.FC = () => {
                                     {isBuilt ? (
                                       <div className="fbm-slot-reward">
                                         <span className="fbm-laurel">+{slot.vp}</span>
-                                        {slot.drawBonus > 0 && <span className="fbm-draw-pip">+1🃏</span>}
+                                        {slot.drawBonus > 0 && (
+                                          <span className="fbm-draw-pip">
+                                            +1 <DeckIconSvg size={12} />
+                                          </span>
+                                        )}
                                       </div>
                                     ) : (
                                       <div className="fbm-slot-piece">
-                                        <BuildingGlyphSvg type="EYRIE_ROOST" size={28} />
+                                        <BuildingGlyphSvg type="EYRIE_ROOST" size={32} />
                                         <span className="fbm-slot-sub">+{slot.vp}</span>
                                       </div>
                                     )}
@@ -601,18 +671,65 @@ export const FactionBoardModal: React.FC = () => {
                               </ol>
                             </div>
                             <div className="fbm-parchment-panel fbm-leader-card">
-                              <div className="fbm-mini-title">Carta de Líder</div>
+                              <div className="fbm-mini-title">Líder Activo y Líderes del Nido</div>
                               {activeLeader ? (
-                                <>
-                                  <strong className="fbm-leader-name">{LEADER_ES[activeLeader]}</strong>
-                                  <span className="fbm-leader-viz">
-                                    Visires: {LEADER_ABILITY_ES[activeLeader].viziers}
-                                  </span>
-                                  <p>{LEADER_ABILITY_ES[activeLeader].rule}</p>
-                                </>
+                                <button
+                                  type="button"
+                                  className="fbm-inline-card-btn"
+                                  onClick={() =>
+                                    openBoardCard({
+                                      kind: 'LEADER',
+                                      leaderId: activeLeader,
+                                      status: 'ACTIVE',
+                                    })
+                                  }
+                                  title="Clic para ampliar la carta del Líder"
+                                >
+                                  <FactionCard
+                                    kind="LEADER"
+                                    leaderId={activeLeader}
+                                    variant="compact"
+                                    status="ACTIVE"
+                                  />
+                                </button>
                               ) : (
                                 <span className="fbm-muted-tiny">Pendiente de elegir en Preparación.</span>
                               )}
+
+                              <div className="fbm-leader-roster">
+                                {ALL_EYRIE_LEADERS.map((lid) => {
+                                  const status: 'ACTIVE' | 'AVAILABLE' | 'USED' =
+                                    activeLeader === lid
+                                      ? 'ACTIVE'
+                                      : ey?.availableLeaders.includes(lid)
+                                        ? 'AVAILABLE'
+                                        : 'USED';
+                                  return (
+                                    <button
+                                      key={lid}
+                                      type="button"
+                                      className={`fbm-roster-pill is-${status.toLowerCase()}`}
+                                      onClick={() => openBoardCard({ kind: 'LEADER', leaderId: lid, status })}
+                                      title={`${LEADER_ES[lid]} (${
+                                        status === 'ACTIVE'
+                                          ? 'Activo'
+                                          : status === 'AVAILABLE'
+                                            ? 'Disponible'
+                                            : 'Depuesto'
+                                      }) — Clic para ver carta`}
+                                    >
+                                      <strong>{LEADER_ES[lid]}</strong>
+                                      <span>
+                                        {status === 'ACTIVE'
+                                          ? 'Activo'
+                                          : status === 'AVAILABLE'
+                                            ? 'Disp.'
+                                            : 'Usado'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -629,7 +746,7 @@ export const FactionBoardModal: React.FC = () => {
                     <div className="fbm-board-grid fbm-alliance">
                       <div className="fbm-header-card">
                         <div className="fbm-title-banner">
-                          <FactionCrestImg faction="ALLIANCE" height={52} />
+                          <FactionCrestImg faction="ALLIANCE" height={62} />
                           <div>
                             <h2 className="fbm-board-title">La Alianza del Bosque</h2>
                             <p className="fbm-lore">Ganás el apoyo popular con Simpatía y levantás Revueltas contra el poder.</p>
@@ -674,10 +791,16 @@ export const FactionBoardModal: React.FC = () => {
                           <div className="fbm-sup-list">
                             {al?.supporters ? (
                               al.supporters.map((cId, i) => (
-                                <span key={`${cId}-${i}`} className="supporter-chip">
+                                <button
+                                  key={`${cId}-${i}`}
+                                  type="button"
+                                  className="supporter-chip is-clickable"
+                                  onClick={() => openBoardCard({ kind: 'DECK', cardId: cId })}
+                                  title={`${cardNameEs(cId)} — Clic para ampliar carta`}
+                                >
                                   <SuitBadgeSvg suit={getCardDef(cId).suit} size={12} />
                                   <span>{cardNameEs(cId)}</span>
-                                </span>
+                                </button>
                               ))
                             ) : (
                               <span className="fbm-hidden-deck">
@@ -706,9 +829,11 @@ export const FactionBoardModal: React.FC = () => {
                                       className={`fbm-track-slot ${built ? 'is-revealed' : 'is-covered'}`}
                                     >
                                       {built ? (
-                                        <span className="fbm-draw-pip">+1🃏</span>
+                                        <span className="fbm-draw-pip">
+                                          +1 <DeckIconSvg size={12} />
+                                        </span>
                                       ) : (
-                                        <BuildingGlyphSvg type={bType} size={26} />
+                                        <BuildingGlyphSvg type={bType} size={30} />
                                       )}
                                       <SuitBadgeSvg suit={suit} size={12} />
                                     </div>
@@ -751,12 +876,15 @@ export const FactionBoardModal: React.FC = () => {
                                       <>
                                         <img
                                           src={TOKEN_SPRITES.sympathy}
-                                          width={22}
-                                          height={22}
+                                          width={26}
+                                          height={26}
                                           className="sprite-img"
                                           alt=""
                                         />
-                                        <span className="fbm-slot-sub">{slot.supporterCost}🃏</span>
+                                        <span className="fbm-slot-sub">
+                                          <span>{slot.supporterCost}</span>
+                                          <DeckIconSvg size={12} />
+                                        </span>
                                       </>
                                     )}
                                   </div>
@@ -793,7 +921,7 @@ export const FactionBoardModal: React.FC = () => {
                     <div className="fbm-board-grid fbm-vagabond">
                       <div className="fbm-header-card">
                         <div className="fbm-title-banner">
-                          <FactionCrestImg faction="VAGABOND" height={52} />
+                          <FactionCrestImg faction="VAGABOND" height={62} />
                           <div>
                             <h2 className="fbm-board-title">El Vagabundo</h2>
                             <p className="fbm-lore">Vagás por los bosques buscando un lugar en la nueva sociedad.</p>
@@ -848,7 +976,13 @@ export const FactionBoardModal: React.FC = () => {
                               <div className="fbm-vb-mini-slots">
                                 {[0, 1, 2].map((i) => (
                                   <span key={i} className={`fbm-vb-slot ${coins[i] ? 'is-filled' : ''}`}>
-                                    {coins[i] ? <ItemIconSvg type="COIN" size={16} /> : '🪙'}
+                                    {coins[i] ? (
+                                      <ItemIconSvg type="COIN" size={16} />
+                                    ) : (
+                                      <span style={{ opacity: 0.35, display: 'inline-flex' }}>
+                                        <ItemIconSvg type="COIN" size={14} />
+                                      </span>
+                                    )}
                                   </span>
                                 ))}
                               </div>
@@ -859,7 +993,13 @@ export const FactionBoardModal: React.FC = () => {
                               <div className="fbm-vb-mini-slots">
                                 {[0, 1, 2].map((i) => (
                                   <span key={i} className={`fbm-vb-slot ${bags[i] ? 'is-filled' : ''}`}>
-                                    {bags[i] ? <ItemIconSvg type="BAG" size={16} /> : '🎒'}
+                                    {bags[i] ? (
+                                      <ItemIconSvg type="BAG" size={16} />
+                                    ) : (
+                                      <span style={{ opacity: 0.35, display: 'inline-flex' }}>
+                                        <ItemIconSvg type="BAG" size={14} />
+                                      </span>
+                                    )}
                                   </span>
                                 ))}
                               </div>
@@ -867,90 +1007,207 @@ export const FactionBoardModal: React.FC = () => {
                           </div>
                         </div>
 
-                        <div className="fbm-tracks-col">
-                          <div className="fbm-parchment-panel">
-                            <div className="fbm-panel-head">
-                              <strong>Relaciones</strong>
-                              <span className="fbm-muted-tiny">Hostil: agotar Bota extra al entrar; +1 PV por baja en tu turno.</span>
-                            </div>
-                            <div className="fbm-vb-rel-grid">
-                              <div className="fbm-vb-rel-box is-hostile">
-                                <span>Hostil</span>
-                                <div className="fbm-vb-rel-tokens">
-                                  {vb &&
-                                    Object.entries(vb.relationships)
-                                      .filter(([, rel]) => rel === 'HOSTILE')
-                                      .map(([pId]) => (
-                                        <FactionMeepleSvg key={pId} faction={view.players[pId]!.faction} size={20} />
-                                      ))}
+                        <div className="fbm-tracks-col fbm-vb-right-col">
+                          <div className="fbm-ey-bottom-row fbm-vb-split-row">
+                            <div className="fbm-parchment-panel fbm-vb-center-stack">
+                              <div>
+                                <div className="fbm-mini-title">Mochila ({satchel.length})</div>
+                                <div className="vb-satchel-grid" style={{ marginTop: 4 }}>
+                                  {satchel.length === 0 ? (
+                                    <span className="fbm-muted-tiny">Vacía</span>
+                                  ) : (
+                                    satchel.map(([id, st]) => {
+                                      const t = view.zones.items[id]?.type;
+                                      const isReady = st.status === 'READY';
+                                      return (
+                                        <div
+                                          key={id}
+                                          className={`vb-satchel-token ${
+                                            isReady ? 'is-ready' : 'is-exhausted'
+                                          }`}
+                                          title={`${t ? ITEM_ES[t] : id}: ${
+                                            isReady ? 'Listo' : 'Agotado'
+                                          }`}
+                                        >
+                                          {t && <ItemIconSvg type={t} size={17} />}
+                                        </div>
+                                      );
+                                    })
+                                  )}
                                 </div>
                               </div>
-                              {relCols.map((col) => (
-                                <div key={col.key} className="fbm-vb-rel-box">
-                                  <span>{col.title}</span>
-                                  <div className="fbm-vb-rel-tokens">
-                                    {vb &&
-                                      Object.entries(vb.relationships)
-                                        .filter(([, rel]) => rel === col.key)
-                                        .map(([pId]) => (
-                                          <FactionMeepleSvg key={pId} faction={view.players[pId]!.faction} size={20} />
-                                        ))}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
 
-                          <div className="fbm-ey-bottom-row">
-                            <div className="fbm-parchment-panel">
-                              <div className="fbm-mini-title">Mochila ({satchel.length})</div>
-                              <div className="vb-item-tags">
-                                {satchel.map(([id, st]) => {
-                                  const t = view.zones.items[id]?.type;
-                                  return (
-                                    <span
-                                      key={id}
-                                      className={`vb-item-pill ${st.status === 'READY' ? 'is-ready' : 'is-exhausted'}`}
-                                    >
-                                      {t && <ItemIconSvg type={t} size={14} />}
-                                      <span>{st.status === 'READY' ? 'L' : 'A'}</span>
-                                    </span>
-                                  );
-                                })}
+                              <div>
+                                <div className="fbm-mini-title">Dañados ({damaged.length})</div>
+                                <div className="vb-satchel-grid" style={{ marginTop: 4 }}>
+                                  {damaged.length === 0 ? (
+                                    <span className="fbm-muted-tiny">Ninguno</span>
+                                  ) : (
+                                    damaged.map(([id]) => {
+                                      const t = view.zones.items[id]?.type;
+                                      return (
+                                        <div
+                                          key={id}
+                                          className="vb-satchel-token is-damaged"
+                                          title={`${t ? ITEM_ES[t] : id}: Dañado`}
+                                        >
+                                          {t && <ItemIconSvg type={t} size={17} />}
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                </div>
                               </div>
-                              <div className="fbm-mini-title" style={{ marginTop: 6 }}>
-                                Dañados ({damaged.length})
+
+                              <div>
+                                <div className="fbm-mini-title">Tracks (Té · Bolsas · Monedas)</div>
+                                <div className="vb-tracks-rows" style={{ marginTop: 4 }}>
+                                  {(
+                                    [
+                                      { type: 'TEA', list: teas },
+                                      { type: 'BAG', list: bags },
+                                      { type: 'COIN', list: coins },
+                                    ] as const
+                                  ).map((row) => (
+                                    <div key={row.type} className="vb-track-line">
+                                      <span className="vst-label">{ITEM_ES[row.type]}</span>
+                                      <div className="vst-slots-3">
+                                        {[0, 1, 2].map((idx) => {
+                                          const entry = row.list[idx];
+                                          const st = entry?.[1];
+                                          return (
+                                            <div
+                                              key={idx}
+                                              className={`vb-track-slot ${
+                                                st
+                                                  ? st.status === 'READY'
+                                                    ? 'is-filled'
+                                                    : 'is-filled is-exhausted'
+                                                  : 'is-empty'
+                                              }`}
+                                              title={
+                                                st
+                                                  ? `${ITEM_ES[row.type]} (${
+                                                      st.status === 'READY' ? 'Listo' : 'Agotado'
+                                                    })`
+                                                  : `Espacio de ${ITEM_ES[row.type]} vacío`
+                                              }
+                                            >
+                                              {st ? (
+                                                <ItemIconSvg type={row.type} size={14} />
+                                              ) : (
+                                                <span className="vb-slot-ghost">
+                                                  <ItemIconSvg type={row.type} size={11} />
+                                                </span>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
                               </div>
-                              <div className="vb-item-tags">
-                                {damaged.length === 0 ? (
-                                  <span className="fbm-muted-tiny">Ninguno</span>
-                                ) : (
-                                  damaged.map(([id]) => {
-                                    const t = view.zones.items[id]?.type;
-                                    return (
-                                      <span key={id} className="vb-item-pill is-damaged">
-                                        {t && <ItemIconSvg type={t} size={14} />}
-                                      </span>
-                                    );
-                                  })
-                                )}
+
+                              <div>
+                                <div className="fbm-panel-head" style={{ marginBottom: 4 }}>
+                                  <span className="fbm-mini-title">Relaciones</span>
+                                  <span className="fbm-muted-tiny">Hostil: +1 Bota</span>
+                                </div>
+                                <div className="fbm-vb-rel-grid">
+                                  <div className="fbm-vb-rel-box is-hostile">
+                                    <span>Hostil</span>
+                                    <div className="fbm-vb-rel-tokens">
+                                      {vb &&
+                                        Object.entries(vb.relationships)
+                                          .filter(([, rel]) => rel === 'HOSTILE')
+                                          .map(([pId]) => (
+                                            <span
+                                              key={pId}
+                                              className="vbr-fac-chip"
+                                              style={{
+                                                background: FACTION_ES[view.players[pId]!.faction].color,
+                                              }}
+                                              title={`${FACTION_ES[view.players[pId]!.faction].name}: ${RELATIONSHIP_ES.HOSTILE}`}
+                                            >
+                                              {FACTION_ES[view.players[pId]!.faction].short}
+                                            </span>
+                                          ))}
+                                    </div>
+                                  </div>
+                                  {relCols.map((col) => (
+                                    <div key={col.key} className="fbm-vb-rel-box">
+                                      <span>{col.title}</span>
+                                      <div className="fbm-vb-rel-tokens">
+                                        {vb &&
+                                          Object.entries(vb.relationships)
+                                            .filter(([, rel]) => rel === col.key)
+                                            .map(([pId]) => (
+                                              <span
+                                                key={pId}
+                                                className="vbr-fac-chip"
+                                                style={{
+                                                  background:
+                                                    FACTION_ES[view.players[pId]!.faction].color,
+                                                }}
+                                                title={`${FACTION_ES[view.players[pId]!.faction].name}: ${RELATIONSHIP_ES[col.key]}`}
+                                              >
+                                                {FACTION_ES[view.players[pId]!.faction].short}
+                                              </span>
+                                            ))}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
                               </div>
                             </div>
 
                             <div className="fbm-parchment-panel fbm-leader-card">
-                              <div className="fbm-mini-title">Carta de Personaje</div>
+                              <div className="fbm-mini-title">Personaje y Misiones</div>
                               {charId ? (
-                                <>
-                                  <strong className="fbm-leader-name">{CHARACTER_ES[charId]}</strong>
-                                  <div className="fbm-vb-start-items">
-                                    {VAGABOND_CHARACTERS[charId].startingItems.map((it, idx) => (
-                                      <ItemIconSvg key={idx} type={it} size={15} />
-                                    ))}
-                                  </div>
-                                  <p>{CHARACTER_ABILITY_ES[charId]}</p>
-                                </>
+                                <button
+                                  type="button"
+                                  className="fbm-inline-card-btn"
+                                  onClick={() =>
+                                    openBoardCard({ kind: 'CHARACTER', characterId: charId })
+                                  }
+                                  title="Clic para ampliar carta de Personaje"
+                                >
+                                  <FactionCard
+                                    kind="CHARACTER"
+                                    characterId={charId}
+                                    variant="compact"
+                                  />
+                                </button>
                               ) : (
                                 <span className="fbm-muted-tiny">Pendiente de elegir en Preparación.</span>
+                              )}
+
+                              {vb && (
+                                <div className="fbm-vb-quests-box">
+                                  <div className="fbm-panel-head" style={{ marginBottom: 4 }}>
+                                    <strong>Misiones Activas ({vb.activeQuests.length})</strong>
+                                    <span className="fbm-muted-tiny">
+                                      Completadas: Z {vb.completedQuests.FOX} · C{' '}
+                                      {vb.completedQuests.RABBIT} · R {vb.completedQuests.MOUSE}
+                                    </span>
+                                  </div>
+                                  <div className="fbm-vb-quests-row">
+                                    {vb.activeQuests.map((qId) => (
+                                      <button
+                                        key={qId}
+                                        type="button"
+                                        className="fbm-inline-card-btn"
+                                        onClick={() =>
+                                          openBoardCard({ kind: 'QUEST', questId: qId })
+                                        }
+                                        title="Clic para ampliar carta de Misión"
+                                      >
+                                        <FactionCard kind="QUEST" questId={qId} variant="compact" />
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
                               )}
                             </div>
                           </div>
@@ -1058,6 +1315,71 @@ export const FactionBoardModal: React.FC = () => {
               </div>
             </motion.div>
           </div>
+
+          {inspectedBoardCard && (
+            <div
+              className="fbm-card-inspect-overlay"
+              onClick={() => {
+                audioManager.playSfx('uiClickSecondary');
+                setInspectedBoardCard(null);
+              }}
+            >
+              <motion.div
+                className="fbm-card-inspect-box"
+                initial={{ opacity: 0, scale: 0.9, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.92 }}
+                transition={{ duration: 0.18 }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {inspectedBoardCard.kind === 'DECK' ? (
+                  <RootCard
+                    cardId={inspectedBoardCard.cardId}
+                    variant="expanded"
+                    className="rc-inspect-shadow"
+                  />
+                ) : inspectedBoardCard.kind === 'LEADER' ? (
+                  <FactionCard
+                    kind="LEADER"
+                    leaderId={inspectedBoardCard.leaderId}
+                    status={inspectedBoardCard.status}
+                    variant="expanded"
+                    className="rc-inspect-shadow"
+                  />
+                ) : inspectedBoardCard.kind === 'VIZIER' ? (
+                  <FactionCard
+                    kind="VIZIER"
+                    variant="expanded"
+                    className="rc-inspect-shadow"
+                  />
+                ) : inspectedBoardCard.kind === 'CHARACTER' ? (
+                  <FactionCard
+                    kind="CHARACTER"
+                    characterId={inspectedBoardCard.characterId}
+                    variant="expanded"
+                    className="rc-inspect-shadow"
+                  />
+                ) : (
+                  <FactionCard
+                    kind="QUEST"
+                    questId={inspectedBoardCard.questId}
+                    variant="expanded"
+                    className="rc-inspect-shadow"
+                  />
+                )}
+                <button
+                  type="button"
+                  className="mini-parchment-btn"
+                  onClick={() => {
+                    audioManager.playSfx('uiClickSecondary');
+                    setInspectedBoardCard(null);
+                  }}
+                >
+                  Cerrar
+                </button>
+              </motion.div>
+            </div>
+          )}
         </motion.div>
       </motion.div>
     </AnimatePresence>

@@ -117,6 +117,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('SEND_CHAT'),
     text: z.string().trim().min(1).max(240),
   }),
+  z.object({ type: z.literal('LEAVE_GAME') }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
